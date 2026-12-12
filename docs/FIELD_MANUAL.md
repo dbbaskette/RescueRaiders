@@ -2,6 +2,10 @@
 
 [Play](https://dbbaskette.github.io/RescueRaiders/) · [Repository overview](../README.md)
 
+## First Light
+
+New pilots start on the home pad in Green Valley. Lift off, fly right toward orange smoke, release to brake, then descend beside the survivors. Wait for both to board automatically, fly left and land on the lit pad. Each pickup takes 0.8 seconds. This introduction has assisted landings, unlimited fuel and no enemy deployments. Open Pause to switch modes or replay First Light from the menu.
+
 ## Win the ground war
 
 In Quick Battle and the final campaign mission, escort one friendly Demo Van to enemy HQ. An enemy Van reaching your HQ or losing every helicopter ends the sortie. Capture and rescue missions have their own objectives.
@@ -10,7 +14,8 @@ Your helicopter supports the convoy with guns, bombs, missiles and troop transpo
 
 ## Flight deck
 
-- **WASD / arrows:** steer. On touch, drag the left joystick; releasing it provides vertical hover assistance while fuel or reserve remains. Wind still causes lateral drift.
+- **WASD / arrows:** steer. Release the controls to brake and hover while the engine has power. Touch players can choose a fixed or floating joystick from the menu. Wind still causes lateral drift.
+- **R / Command** pauses flight for a tactical map, purchases, passenger selection and group orders. Use R or Back to flight to resume.
 - **Space / FIRE:** hold to fire. The small gun-direction mark and four pips ahead of the helicopter show weapon readiness.
 - **Hold B / BOMB:** show the trajectory and estimated time to ground; release to drop once. Esc, dragging off the touch button, pausing or losing focus cancels the preview.
 - **M / MISSILE:** launch at the selected aircraft or ground target. Brackets appear while engaging, rather than cluttering ordinary flight.
@@ -49,7 +54,7 @@ The view is always 16:9. It renders at the display's pixel density, capped at 2�
 
 The bay holds four infantry, engineers or recovered pilots. Role, remaining health and rescue identity survive boarding and deployment.
 
-**Automatic pickup:** land in front of friendly infantry or engineers and hold nearly still. Troops within 65 world units behind/beside the helicopter board every 0.35 seconds. Full cargo, moving too quickly or flying above the landing band stops pickup. Vehicles and enemies never board.
+**Automatic pickup:** land in front of friendly infantry or engineers and hold nearly still. In regular missions, troops within 65 world units behind or beside the helicopter board every 0.35 seconds. Survivors and downed pilots can board from either side within 110 units. Lift off before unloading newly recovered passengers with E. Full cargo, moving too quickly or flying above the landing band stops pickup. Vehicles and enemies never board.
 
 **Manual pickup:** use E / Board while low, within 115 world units of the troops.
 
@@ -69,7 +74,7 @@ Parachutists inherit horizontal aircraft motion, fall for 0.25 seconds before de
 
 **Funds:** you earn $25 every three seconds plus $5 for each bunker you hold, and every enemy unit destroyed pays a bounty of a quarter of its cost ($5 infantry, $10 engineer, $30 tank, $40 AA truck, $65 Van). The enemy earns its difficulty income plus $5 per bunker it holds and can bank at most $800, so taking territory starves its armor.
 
-Desktop: select a group with **Tab** or the four group buttons, then **Z Advance**, **X Hold** or **V Rally**. Mobile: open **Command**, select the group and order. Command pauses the battle while you decide. On a smaller phone, swipe vertically—even over buttons—to reach the rest of the panel. Opening a different menu restores its heading; remaining in that menu preserves your scroll position.
+On desktop, select a group with **Tab** or the four buttons in **Command**, then **Z Advance**, **X Hold** or **V Rally**. Mobile: open **Command**, select the group and order. Command pauses the battle while you decide. On a smaller phone, swipe vertically—even over buttons—to reach the rest of the panel. Opening a different menu restores its heading; remaining in that menu preserves your scroll position.
 
 - **Advance:** move toward enemy HQ using escort spacing.
 - **Hold:** stop movement while retaining firing, nearby capture and engineering work.
@@ -125,9 +130,9 @@ Bailout parachutes every passenger and the pilot, costs the damaged helicopter, 
 
 | Mission | Objective |
 | --- | --- |
-| Foothold | Capture the marked neutral bunker with the provided troops. |
+| Foothold | The starting squad waits at HQ until pickup or an explicit infantry order. Carry at least three to the marked bunker and unload low. |
 | Bring them home | Recover four stranded troops and return them to HQ. Losing any member fails the mission; Retry restores the team. |
-| Breakthrough | Escort the Van through occupied defenses at night. |
+| Breakthrough | Escort the Van through occupied defenses at night. Recover the stranded pilot east of HQ for an optional bonus. |
 
 The browser saves a checkpoint at the start of a campaign mission and advances it after victory. **Resume campaign** / menu **U** starts the saved mission fresh. Restart retries the current mission; Next Mission advances after victory. New Campaign starts over from Foothold. Quick Battle and training do not overwrite the campaign checkpoint.
 
@@ -145,11 +150,11 @@ As a baseline, an HQ left completely undefended falls to the enemy Van after abo
 
 **Training** / menu **T** covers flight, bombs, pickup and capture. **Flight Academy** / menu **Y** covers boarding mixed cargo, selecting an engineer for a parachute insertion, capturing and repairing a turret, and holding/rallying armor. **Combat School** / menu **K** covers buying a unit, refuelling at HQ, decoying a missile with flares and crossing a hostile balloon cable; its training missile is relaunched until one is decoyed, and hull and flares are restored each time. All three disable enemy deployments and restart if the helicopter is lost. Finishing one offers the next, and the last leads into the campaign.
 
-The large menu button (**Enter**) offers the next unfinished lesson on a first visit and, once you have flown a mission, the mode you flew last: Quick Battle, or your campaign checkpoint. Use the aircraft to recover/reposition an engineer who lands away from the target turret.
+First Light leads directly to the campaign. The three schools are optional. Press Enter on the menu to start the highlighted sortie. Use the aircraft to recover/reposition an engineer who lands away from the target turret.
 
 ## Debrief and replay
 
-The debrief reports rescued troops/pilots, captured bases, convoy losses and the last aircraft-loss cause. A win earns two stars; three stars need a win with no helicopter lost inside the par time (12:00 for Quick Battle and Breakthrough, 2:30 for Foothold, 4:00 for Bring them home). Training has no par. **Watch final moments** / **R** plays a bounded history of up to 64 visual snapshots, sampled roughly eight times per second.
+The debrief reports rescued troops/pilots, captured bases, convoy losses and the last aircraft-loss cause. A win earns two stars; three stars need a win with no helicopter lost inside the par time (12:00 for Quick Battle and Breakthrough, 2:30 for Foothold, 4:00 for Bring them home). First Light and training have no par. **Watch final moments** / **R** plays a bounded history of up to 64 visual snapshots, sampled roughly eight times per second.
 
 Playback interpolates between snapshots using stable entity identities. It follows a finishing Van, recent ordnance or the helicopter; **F / camera button** switches to the original view. **Space / speed button** changes between normal speed and 0.35× slow motion. **Esc / Back to debrief** exits. Replay is silent and never resumes, damages or awards points to the live battle. It is a visual recording, not a deterministic re-simulation.
 

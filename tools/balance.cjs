@@ -3,7 +3,7 @@
 const {readFileSync}=require('node:fs');
 const vm=require('node:vm');
 const root=__dirname+'/../';
-const source=readFileSync(root+'index.html','utf8').match(/<script>([\s\S]*?)<\/script>/)[1]+'\n'+readFileSync(root+'experience.js','utf8')+'\n'+readFileSync(root+'operations.js','utf8');
+const source=readFileSync(root+'index.html','utf8').match(/<script>([\s\S]*?)<\/script>/)[1]+'\n'+readFileSync(root+'experience.js','utf8')+'\n'+['operations.js','landscape.js','flight-deck.js'].map(file=>readFileSync(root+file,'utf8')).join('\n');
 function game(){
  const noop=()=>{},gradient={addColorStop:noop};
  const ctx=new Proxy({measureText:t=>({width:t.length*6}),createLinearGradient:()=>gradient,createRadialGradient:()=>gradient},{get:(o,k)=>o[k]||noop});

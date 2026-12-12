@@ -49,7 +49,7 @@ const DIFFICULTIES={
   normal:{name:'Normal',funds:300,damage:1,interval:4,income:22,vanTime:70},
   veteran:{name:'Veteran',funds:220,damage:1.2,interval:3,income:27,vanTime:50}
 };
-const SETTINGS={difficulty:'normal'};
+const SETTINGS={difficulty:'normal',master:1,effects:1,music:.75,floating:false};
 // One named stack for all canvas text; no label is drawn below 10px in the 1280x720 space.
 const FONT='ui-monospace,"SF Mono","Cascadia Mono","Segoe UI Mono","Roboto Mono",Menlo,Consolas,"Liberation Mono",monospace';
 
@@ -84,7 +84,8 @@ let ASSETS_OK=false,ASSET_FAIL=[],ASSET_GOT=0,ASSET_NEED=0;
     img.src='assets/'+file;return img;
   };
   for(const n in SPR_CFG)SPR[n]={img:load(n,n+'.webp')};
-  SPR.backdrop=load('backdrop','backdrop.jpg');
+  SPR.rescue={img:load('rescue','rescue.webp')};
+  SPR.backdrop=load('backdrop','landscapes.webp');
 })();
 function sprImg(name){
   const s=SPR[name];
@@ -239,14 +240,15 @@ function syncAudioBus(){
   if(!AUDIO_BUS)return;
   const quiet=AUDIO_MUTED||document.hidden||G?.paused||!!G?.replay;
   AUDIO_BUS.output.gain.cancelScheduledValues(AC.currentTime);
-  AUDIO_BUS.output.gain.setValueAtTime(quiet?0:.8,AC.currentTime);
+  AUDIO_BUS.output.gain.setValueAtTime(quiet?0:.8*SETTINGS.master,AC.currentTime);
 }
 function audioRoute(a,x){
   const mix=soundPerspective(x),pan=a.createStereoPanner();pan.pan.value=mix.pan;
   pan.connect(audioBus(a));return {pan,mix};
 }
-function tone(f0,f1,dur,type,vol,x){
-  if(AUDIO_MUTED)return;
+function tone(f0,f1,dur,type,vol,x,music=false){
+  vol*=music?SETTINGS.music:SETTINGS.effects;
+  if(AUDIO_MUTED||!vol)return;
   try{
     const a=ac(),o=a.createOscillator(),g=a.createGain(),t=a.currentTime;
     o.type=type;o.frequency.setValueAtTime(f0,t);
@@ -258,7 +260,8 @@ function tone(f0,f1,dur,type,vol,x){
   }catch(e){}
 }
 function noise(dur,f,vol,x){
-  if(AUDIO_MUTED)return;
+  vol*=SETTINGS.effects;
+  if(AUDIO_MUTED||!vol)return;
   try{
     const a=ac(),s=a.createBufferSource(),g=a.createGain(),fl=a.createBiquadFilter(),t=a.currentTime;
     s.buffer=NOISE;s.loop=true;fl.type='lowpass';const route=audioRoute(a,x);fl.frequency.value=Math.min(f,route.mix.cutoff);
@@ -283,6 +286,13 @@ const SFX={
 };
 
 // Two reusable rotor beds; amplitude modulation supplies blade pulses without per-frame voices.
+function playDebrief(win){
+  const sortie=G;
+  const melody=win?[392,494,587,784,988,1175]:[294,247,196];
+  melody.forEach((note,i)=>setTimeout(()=>{
+    if(G===sortie&&!G.replay)tone(note,note,.9,'triangle',.15,undefined,true);
+  },i*135));
+}
 function updateRotorAudio(){
   if(!AC)return;
   syncAudioBus();
@@ -298,13 +308,18 @@ function updateRotorAudio(){
       }
     }catch(e){return;}
   }
+  if(active&&AC.currentTime>=(G.nextWind||0)){
+    G.nextWind=AC.currentTime+1.4;
+    noise(2.5,G.environment.weather==='rain'?4300:770,G.environment.weather==='rain'?.047:.018);
+  }
   ROTOR_AUDIO.forEach((rig,i)=>{
     const h=G.helis[i],rpm=h?.rotorSpeed??1,mix=soundPerspective(h?.x);
-    const gain=active&&h&&!h.dead?.085*mix.gain*rpm:0,t=AC.currentTime;
+    const load=Math.min(1,(Math.abs(h.vx)+Math.abs(h.vy))/300);
+    const gain=active&&h&&!h.dead?(.09+load*.045)*SETTINGS.effects*mix.gain*rpm:0,t=AC.currentTime;
     rig.level.gain.setTargetAtTime(gain,t,.06);
     rig.pan.pan.setTargetAtTime(mix.pan,t,.08);
-    rig.pulse.frequency.setTargetAtTime(8+rpm*13,t,.1);
-    rig.filter.frequency.setTargetAtTime(180+rpm*350,t,.1);
+    rig.pulse.frequency.setTargetAtTime(8+rpm*13+load*3,t,.1);
+    rig.filter.frequency.setTargetAtTime(180+rpm*350+load*310,t,.1);
   });
 }
 
@@ -315,7 +330,8 @@ const QUALITY={level:0,slow:0};
 function particleLimit(){return (TOUCH.active?[320,220,140]:[700,450,280])[QUALITY.level];}
 function governQuality(frameDt){
   if(frameDt>.2)return; // a stall such as a tab switch is not a slow device
-  QUALITY.slow=frameDt>.024?QUALITY.slow+frameDt:Math.max(0,QUALITY.slow-frameDt*2);
+  // WebKit and low-power displays may present a steady 30 Hz even at idle.
+  QUALITY.slow=frameDt>.037?QUALITY.slow+frameDt:Math.max(0,QUALITY.slow-frameDt*2);
   if(QUALITY.slow>3&&QUALITY.level<2){QUALITY.level++;QUALITY.slow=0;CANVAS_STALE=true;}
 }
 // The backing store follows the displayed size and pixel density, capped; all drawing stays in 1280x720 units.
@@ -382,7 +398,7 @@ function startTutorial(){
   G.bunkers=[{x:1100,owner:0,capPulse:0,balloonHp:40,balloonMax:40,balloonDead:true,
     balloonRespawn:1e9,cableHp:30,cableBroken:true}];
 }
-function restartMission(){if(G.tutorial?.combat)startCombatSchool();else if(G.tutorial?.advanced)startAcademy();else if(G.tutorial)startTutorial();else if(G.campaign!==null)startCampaign(G.campaign);else startQuickBattle();}
+function restartMission(){if(G.firstLight)startFirstLight();else if(G.tutorial?.combat)startCombatSchool();else if(G.tutorial?.advanced)startAcademy();else if(G.tutorial)startTutorial();else if(G.campaign!==null)startCampaign(G.campaign);else startQuickBattle();}
 function tutorialHint(){
   if(!G.tutorial)return '';
   if(G.tutorial.advanced)return academyHint();
@@ -481,7 +497,7 @@ function onKey(code){invalidateScene();
   ac();
   if(G.replay){if(code==='Escape'||code==='KeyR')stopReplay();if(code==='Space')toggleReplaySpeed();if(code==='KeyF')toggleReplayFocus();return;}
   if(OVERLAY){if(['Escape','KeyH','Enter'].includes(code))OVERLAY='';return;}
-  if(code==='KeyH'&&(G.state==='menu'||G.paused)){OVERLAY='controls';return;}
+  if(code==='KeyH'&&!G.command&&(G.state==='menu'||G.paused)){OVERLAY='controls';return;}
   if(G.state==='menu'){
     const start={KeyQ:startQuickBattle,KeyC:()=>startCampaign(),KeyU:resumeCampaign,KeyT:startTutorial,KeyY:startAcademy,KeyK:startCombatSchool}[code];
     if(start){start();return;}
@@ -492,6 +508,10 @@ function onKey(code){invalidateScene();
     if(G.state==='menu'||G.state==='over'||G.state==='win'){nextSortie();SFX.blip();}
     return;
   }
+  if(G.state==='play'&&G.command){
+    if(['KeyP','KeyR','Escape','Enter'].includes(code))toggleCommand();
+    return;
+  }
   if(G.state==='play'&&(code==='KeyP'||code==='Escape')){
     // Esc backs out of a bomb preview before it pauses.
     if(code==='Escape'&&G.bombAiming)G.bombAiming=false;else togglePause();
@@ -499,13 +519,15 @@ function onKey(code){invalidateScene();
   }
   if(G.state!=='play'||G.paused)return;
   const p=G.helis[0];
+  if(G.firstLight)return;
+  if(code==='KeyR'&&!TOUCH.active){toggleCommand();return;}
   if(code==='Tab'&&!TOUCH.active)cycleGroup();
   if(code==='KeyJ')bailout();
   if(code==='KeyZ')setOrder('advance');
   if(code==='KeyX')setOrder('hold');
   if(code==='KeyV')setOrder('rally');
   if(code==='KeyQ')cycleCargo();
-  if(code==='KeyF'&&p.cargo)troopTransfer(p,true);
+  if(code==='KeyF'&&!p.dead&&p.cargo)troopTransfer(p,true);
   if(code==='Digit1')buy(1,'INF');
   if(code==='Digit2')buy(1,'TANK');
   if(code==='Digit3')buy(1,'AA');
@@ -583,7 +605,11 @@ function emitGroundWash(x,strength){
 
 // ============================================================ SPAWNING / ECONOMY
 function buy(side,type){
-  if(G.tutorial&&!G.tutorial.combat){if(side===1)msg('TRAINING: USE THE PROVIDED TROOPS','#ffd97a');return;}
+  if(type==='VAN'&&!escortMission()){
+    if(side===1)msg('Van available in escort missions');
+    return;
+  }
+  if(G.firstLight||G.tutorial&&!G.tutorial.combat){if(side===1)msg('TRAINING: USE THE PROVIDED TROOPS','#ffd97a');return;}
   const st=UT[type],f=side>0?'funds':'eFunds';
   if(type==='VAN'&&G.units.some(u=>u.side===side&&u.type==='VAN')){
     if(side>0){SFX.deny();msg('DEMO VAN ALREADY ACTIVE (1 MAX)','#ffb84d');}
@@ -616,22 +642,45 @@ function boardTroop(p,u){
   if(p.cargo>=4||!G.units.includes(u))return false;
   if(!p.cargoUnits)p.cargoUnits=[];
   p.cargoUnits.push({type:u.type,hp:u.hp,rescue:!!u.rescue,pilot:!!u.pilot});p.cargo++;
-  G.units.splice(G.units.indexOf(u),1);return true;
+  G.units.splice(G.units.indexOf(u),1);
+  if(u.rescue||u.pilot)p.pickupLock=true;
+  tone(400+p.cargo*80,660+p.cargo*80,.22,'sine',.13,p.x);
+  return true;
+}
+function settled(p){
+  return !p.dead&&p.y>=GROUND-28&&Math.abs(p.vx)<18&&Math.abs(p.vy)<12;
+}
+function passengerNearby(p,u){
+  return u.side===p.side&&['INF','ENG'].includes(u.type)&&!(u.landing>0)&&Math.abs(u.x-p.x)<115;
+}
+function inPickupZone(p,u){
+  return passengerNearby(p,u)&&(u.rescue||u.pilot?Math.abs(u.x-p.x)<110:
+    Math.abs(u.x-p.x)<65&&(p.x-u.x)*u.side>=-15);
+}
+function boardingInterval(){return G.firstLight?.8:.35;}
+function boardingReady(p){
+  return settled(p)&&!p.boardingInhibit&&p.cargo<4;
 }
 function autoBoardTroops(p,dt){
-  if(p.y<GROUND-70)p.boardingInhibit=false;
-  const landed=!p.dead&&p.y>=GROUND-28&&Math.abs(p.vx)<18&&Math.abs(p.vy)<12;
-  if(!landed||p.boardingInhibit||p.cargo>=4){p.boardingTimer=0;return;}
-  const near=G.units.filter(u=>['INF','ENG'].includes(u.type)&&u.side===p.side&&
-    !(u.landing>0)&&Math.abs(u.x-p.x)<65&&(p.x-u.x)*u.side>=-15)
-    .sort((a,b)=>Math.abs(a.x-p.x)-Math.abs(b.x-p.x));
+  if(p.y<GROUND-70){p.boardingInhibit=false;p.pickupLock=false;}
+  if(!boardingReady(p)){p.boardingTimer=0;p.boardingUnit=null;return;}
+  const near=G.units.filter(u=>inPickupZone(p,u))
+    .sort((a,b)=>Number(!!b.rescue)-Number(!!a.rescue)||Math.abs(a.x-p.x)-Math.abs(b.x-p.x));
+  p.boardingUnit=near[0];
   if(!near.length){p.boardingTimer=0;return;}
   p.boardingTimer=(p.boardingTimer||0)+dt;
-  while(p.boardingTimer>=.35&&near.length&&p.cargo<4){
-    p.boardingTimer-=.35;boardTroop(p,near.shift());
+  const interval=boardingInterval();
+  while(p.boardingTimer>=interval&&near.length&&p.cargo<4){
+    p.boardingTimer-=interval;boardTroop(p,near.shift());
+    p.boardingUnit=near[0];
+    if(!near.length||p.cargo===4)p.boardingTimer=0;
   }
 }
 function troopTransfer(p,single=false){
+  if(G.firstLight||p.dead)return;
+  if(p.pickupLock&&p.cargo&&p.y>=GROUND-70&&!single){
+    msg('Lift off before unloading survivors');return;
+  }
   if(p.cargo>0){
     const air=p.y<GROUND-130, count=air||single?1:p.cargo;
     p.cargoUnits=cargoManifest(p);
@@ -645,8 +694,8 @@ function troopTransfer(p,single=false){
     p.cargo-=count;selectCargo(Math.min(G.selectedCargo,p.cargo-1));SFX.blip();
   }else{
     if(p.y<GROUND-130){SFX.deny();return;}
-    const near=G.units.filter(u=>['INF','ENG'].includes(u.type)&&u.side===p.side&&Math.abs(u.x-p.x)<115)
-      .sort((a,b)=>Math.abs(a.x-p.x)-Math.abs(b.x-p.x)).slice(0,4);
+    const near=G.units.filter(u=>passengerNearby(p,u))
+      .sort((a,b)=>Number(!!b.rescue)-Number(!!a.rescue)||Math.abs(a.x-p.x)-Math.abs(b.x-p.x)).slice(0,4);
     if(!near.length){SFX.deny();return;}
     near.forEach(u=>boardTroop(p,u));SFX.blip();
   }
@@ -893,12 +942,16 @@ function explode(x,y,r,dmg,side){
     G.parts.push({x:x+rnd(-r/2,r/2),y:y+rnd(-6,6),vx:rnd(-25,25),vy:rnd(-75,-25),
       life:rnd(1,1.9),c:i%2?'#4a4a4a':'#5c5c5c',rot:rnd(0,6),vrot:rnd(-1,1),puff:i%3,s:rnd(7,13),g:-.16,grow:13,wind:1});
   }
+  if(big&&y>GROUND-90){
+    for(let i=0;i<10;i++)G.parts.push({x,y:GROUND-5,vx:rnd(-125,125),vy:rnd(-48,-12),
+      life:rnd(.45,1.3),s:rnd(5,13),grow:18,puff:true,c:'#ab926c',wind:1});
+  }
   // shockwave
   G.parts.push({x,y,ring:true,r:8,vr:big?460:280,life:.34,c:'#ffd8a0'});
   // ground scorch
   if(y>GROUND-70){
     if(dmg>0)impactEffect(x,GROUND-5,'ground');
-    G.decals.push({x,y:GROUND-1,r:r*1.15,life:60});
+    G.decals.push({x,y:GROUND-1,r:r*1.15,life:180});
     if(G.decals.length>30)G.decals.shift();
   }
   if(dmg<=0)return;
@@ -917,6 +970,7 @@ function explode(x,y,r,dmg,side){
   }
 }
 function hurtUnit(u,d){
+  if(u.type==='VAN')u.underFireUntil=G.time+3;
   if(!['INF','ENG'].includes(u.type))impactEffect(u.x,GROUND-12,'armor');
   u.hp-=d;u.flash=.12;
   if(u.hp<=0){
@@ -978,7 +1032,7 @@ function update(dt){
   for(const edge in G.damageEdges)G.damageEdges[edge]=Math.max(0,G.damageEdges[edge]-dt);
   // economy
   G.ecoT+=dt;
-  if(G.ecoT>=3){
+  if(!G.firstLight&&G.ecoT>=3){
     G.ecoT-=3;
     G.funds+=incomeFor(1);
     G.eFunds=Math.min(ENEMY_BANK,G.eFunds+incomeFor(-1));
@@ -1017,7 +1071,7 @@ function update(dt){
     applyWind(h,dt);
     h.vy+=60*dt;
     h.vx*=Math.exp(-2.1*dt);h.vy*=Math.exp(-1.6*dt);
-    h.x=clamp(h.x+h.vx*dt,30,G.tutorial&&h.side===1?1500:WORLD-30);
+    h.x=clamp(h.x+h.vx*dt,30,G.firstLight&&h.side===1?1450:G.tutorial&&h.side===1?1500:WORLD-30);
     const wasAirborne=h.y<GROUND-23;
     h.y+=h.vy*dt;
     if(h.y>GROUND-22){if(wasAirborne)landingImpact(h,h.vy);h.y=GROUND-22;h.vy=0;h.vx*=.6;}
@@ -1038,7 +1092,7 @@ function update(dt){
         h.mis=Math.min(4,h.mis+1.2*dt);
         h.flares=Math.min(FLARES,h.flares+dt);
       }
-    }else if(h.side===1){
+    }else if(h.side===1&&!G.firstLight){
       h.fuel=Math.max(0,h.fuel-FUEL_BURN*(1+Math.abs(h.vx)/430)*dt);
       if(h.fuel<=0)h.reserve=Math.max(0,h.reserve-dt);
     }
@@ -1049,9 +1103,9 @@ function update(dt){
       h.washTimer=.065;emitGroundWash(h.x,1-(GROUND-h.y)/130);
     }
     // Damage smoke is emitted by simulation, so pause does not accumulate particles.
-    if(h.hp<h.maxhp*.4&&Math.random()<dt*15)
+    if(h.hp<h.maxhp*.6&&Math.random()<dt*(h.hp<25?24:9))
       G.parts.push({x:h.x+rnd(-16,10),y:h.y+rnd(-6,6),vx:-h.vx*.15+rnd(-15,15),vy:rnd(-40,-10),
-        life:rnd(.5,.9),c:'#555',s:rnd(3,6),g:-.15,wind:1});
+        life:rnd(.5,.9),c:h.hp<25?'#22272c':'#737677',s:rnd(3,6),g:-.15,wind:1});
     if(h.side===1&&!enginePowered(h)&&!h.rearming&&h.y>=GROUND-22){
       msg('FORCED LANDING — HELICOPTER LOST','#ffb84d');hurtHeli(h,h.maxhp,{x:h.x,y:GROUND,cause:'Fuel exhaustion'});
       continue;
@@ -1178,7 +1232,7 @@ function update(dt){
   recordReplay(dt);
   // win / lose
   for(const u of G.units){
-    if(u.type!=='VAN')continue;
+    if(!escortMission()||u.type!=='VAN')continue;
     if(u.side>0&&u.x>ENEMY_X-70)return endGame(true,'YOUR DEMO VAN REACHED ENEMY HQ!');
     if(u.side<0&&u.x<PLAYER_X+70)return endGame(false,'ENEMY DEMO VAN REACHED YOUR HQ!');
   }
@@ -1189,7 +1243,7 @@ function endGame(win,why){
   recordReplay(0,true);
   if(win){G.state='win';G.score+=500+SXP(G);}
   else{G.state='over';}
-  SFX.boom(true);
+  playDebrief(win);
   G.endMsg=why||'';
   if(G.campaign!==null&&win)saveCheckpoint(Math.min(2,G.campaign+1),G.campaign===2);
   if(G.tutorial&&win)completeLesson();
@@ -1200,19 +1254,25 @@ function SXP(g){return Math.max(0,600-Math.floor(g.time/2));}
 function updatePlayerHeli(h,dt){
   const power=enginePowered(h)?1:0;
   const A=430*power,LIFT=560*power;
-  if(keys.KeyW||keys.KeyA||keys.KeyS||keys.KeyD||keys.ArrowUp||keys.ArrowDown||keys.ArrowLeft||keys.ArrowRight)G.scanTimer=0;
-  if(keys.ArrowLeft||keys.KeyA){h.vx-=A*dt;h.dir=-1;}
-  if(keys.ArrowRight||keys.KeyD){h.vx+=A*dt;h.dir=1;}
-  if(keys.ArrowUp||keys.KeyW)h.vy-=LIFT*dt;
-  if(keys.ArrowDown||keys.KeyS)h.vy+=430*dt;
   const stick=TOUCH.active?TOUCH:PAD.active?PAD:null;
-  if(stick){
-    h.vx+=A*stick.x*dt;
-    if(Math.abs(stick.x)>.12)h.dir=stick.x<0?-1:1;
-    // Counter gravity and damp drift when the stick is released; no lift without fuel.
-    if(Math.abs(stick.y)<.08)h.vy*=Math.exp(-3*dt);
-    h.vy+=(stick.y*(stick.y<0?LIFT:430)-60*power)*dt;
-    if(Math.abs(stick.x)>.08||Math.abs(stick.y)>.08)G.scanTimer=0;
+  const horizontal=Number(!!(keys.ArrowRight||keys.KeyD))-Number(!!(keys.ArrowLeft||keys.KeyA));
+  const vertical=Number(!!(keys.ArrowDown||keys.KeyS))-Number(!!(keys.ArrowUp||keys.KeyW));
+  const x=horizontal||stick?.x||0,y=vertical||stick?.y||0;
+  if(x||y)G.scanTimer=0;
+  if(Math.abs(x)>.12)h.dir=Math.sign(x);
+  const low=h.y>GROUND-115;
+  if(!x)h.vx*=Math.exp(-(low?6:2.6)*dt);
+  else if(x*h.vx<0)h.vx*=Math.exp(-3*dt);
+  h.vx+=A*x*dt;
+  if(!y&&power)h.vy*=Math.exp(-4*dt);
+  h.vy+=(y*(y<0?LIFT:430*power)-60*power)*dt;
+  if(G.firstLight){
+    const target=h.cargo+G.stats.rescued===2?HOME_PAD:PICKUP;
+    if(low&&Math.abs(h.x-target)<130&&y>=0&&!x){
+      h.vx+=(target-h.x)*12*dt;
+    }
+    if(low)h.vy=Math.min(h.vy,72);
+    return;
   }
   if((keys.Space||TOUCH.fire||PAD.fire)&&h.cdGun<=0){
     h.cdGun=GUN_CD;
@@ -1312,7 +1372,7 @@ function updateUnits(dt){
       // spacing vs friend ahead
       let blocked=false;
       for(const o of sorted){
-        if(o===u||o.side!==u.side||canPass(u,o))continue;
+        if(o===u||o.rescue||o.pilot||o.side!==u.side||canPass(u,o))continue;
         const gap=(o.x-u.x)*dir;
         const need=(UT[o.type].w+st.w)/2+14;
         if(gap>0&&gap<need){blocked=true;break;}
@@ -1452,7 +1512,7 @@ function updateCapture(dt){
         let removed=0;
         for(let i=G.units.length-1;i>=0&&removed<3;i--){
           const u=G.units[i];
-          if(u.type==='INF'&&u.side===side&&Math.abs(u.x-b.x)<70){G.units.splice(i,1);removed++;}
+          if(near.includes(u)&&u.side===side){G.units.splice(i,1);removed++;}
         }
         if(side>0){
           msg('BUNKER CAPTURED — FRIENDLY BALLOON','#4db2ff');
@@ -1469,7 +1529,7 @@ function updateCapture(dt){
 
 // ---------- enemy commander
 function aiDecide(){
-  if(G.tutorial)return;
+  if(G.tutorial||G.firstLight)return;
   const mine=G.units.filter(u=>u.side<0);
   const n=t=>mine.filter(u=>u.type===t).length;
   if(!n('ENG')&&G.time>20&&G.turrets.some(t=>t.side!==-1||t.hp<100))buy(-1,'ENG');
@@ -1503,7 +1563,7 @@ function render(){
   drawSky();
   drawBackdrop();
   drawHills();
-  drawClouds();
+  drawClouds();drawBirds();drawRescueSignals();
   drawGround();
   drawDecals();drawGroundLight();
   drawWrecks();
@@ -1512,7 +1572,11 @@ function render(){
   drawEmplacements();
   drawRemnants();
   for(const u of G.units)drawUnit(u);
-  for(const h of G.helis)if(!h.dead)drawHeli(h);
+  if(G.state==='menu'){
+    cx.save();cx.translate(910,340+Math.sin(G.anim*1.6)*8);cx.scale(-2.4,2.4);
+    drawRescueHeli(G.helis[0],G.anim*32);
+    cx.restore();
+  }else for(const h of G.helis)if(!h.dead)drawHeli(h);
   drawProjectiles();
   if(G.tutorial&&!G.tutorial.advanced){
     const target=G.tutorial.step===0?500:G.tutorial.step===3?G.bunkers[0].x:null;
@@ -1529,7 +1593,7 @@ function render(){
     cx.fillRect(0,0,W,H);
   }
   if(TOUCH.active&&TOUCH.render){G.buttons=[];TOUCH.render(false);}
-  else{drawHUD();drawOverlays();drawExperienceUI();drawOperationsUI();updateCanvasCursor();}
+  else{drawHUD();drawOverlays();updateCanvasCursor();}
   drawDamageEdges();
 }
 
@@ -1583,44 +1647,6 @@ function drawSky(){
   const g=sceneGradient('sky');
   // Overfilled so screen shake never exposes an unpainted edge.
   cx.fillStyle=g;cx.fillRect(-24,-24,W+48,H+48);
-}
-function drawBackdrop(){
-  const img=SPR.backdrop;
-  if(!img.complete||!img.width)return;
-  // Pan once across the upper landscape over the full flight, keeping the road below the crop.
-  const par=.12,bw=W+(WORLD-W)*par+48,sh=Math.floor(img.height*.55);
-  cx.drawImage(img,0,0,img.width,sh,-24-G.camX*par,-24,bw,GROUND+52);
-  // atmospheric blend: night sky above, haze at horizon
-  const g=sceneGradient('haze');
-  cx.fillStyle=g;cx.fillRect(0,0,W,GROUND);
-}
-function drawHills(){
-  // A translucent middle-distance ridge preserves detail in the photographic terrain.
-  hillLayer(G.camX*.18,548,32,640,'rgba(155,141,119,.34)');
-  hillLayer(G.camX*.35,583,24,380,'rgba(69,70,56,.40)');
-  const offset=G.camX*.35;
-  cx.fillStyle='rgba(49,54,45,.47)';cx.beginPath();
-  for(let i=Math.floor(offset/19)-2;i<(offset+W)/19+2;i++){
-    const x=i*19-offset+hash(i+12)*12,h=5+hash(i+87)*19,y=592+Math.sin(i*.12)*7;
-    cx.moveTo(x-10,y);cx.lineTo(x-3,y-h*.65);cx.lineTo(x-5,y-h*.58);
-    cx.lineTo(x,y-h);cx.lineTo(x+8,y-4);cx.lineTo(x+11,y);cx.lineTo(x+14,GROUND);cx.lineTo(x-12,GROUND);cx.closePath();
-  }
-  cx.fill();
-  const mist=sceneGradient('mist');
-  cx.fillStyle=mist;cx.fillRect(0,400,W,GROUND-400);
-  // A soft dark band behind the lane gives ground units a consistent backdrop against the photograph.
-  const lane=sceneGradient('lane');
-  cx.fillStyle=lane;cx.fillRect(0,GROUND-130,W,130);
-}
-function hillLayer(off,base,amp,step,col){
-  cx.fillStyle=col;
-  cx.beginPath();cx.moveTo(0,H);
-  for(let sx=0;sx<=W;sx+=16){
-    const wx=(sx+off);
-    const y=base-amp*(.6*Math.sin(wx/step)+.4*Math.sin(wx/(step*.37)+2));
-    cx.lineTo(sx,y);
-  }
-  cx.lineTo(W,H);cx.closePath();cx.fill();
 }
 // Static world-anchored terrain tiles avoid rebuilding hundreds of stone paths per frame.
 // Keys include touch detail; the bounded cache is independent of weather and mission state.
@@ -1692,6 +1718,9 @@ function drawBase(side){
   drawWindsock((side>0?PLAYER_X:ENEMY_X)+180);
   drawSprite('hq',side,bx,GROUND-6,300,false,0,true);
   drawLandingPad(bx+137,148,col);
+  if(side===1&&G.helis[0].cargo&&[1,null].includes(G.campaign)){
+    for(let i=-2;i<=2;i++)drawGlow('light','#a4ffcd',bx+137+i*33,GROUND-8,13+4*Math.sin(G.anim*6));
+  }
   // team flag on HQ
   drawFlag(bx-120,GROUND-40,side);
   // beacon
@@ -1857,7 +1886,10 @@ function drawBunker(b){
 }
 
 function drawUnit(u){
-  const x=u.x-G.camX;
+  const p=G.helis[0];
+  const walking=u===p.boardingUnit&&boardingReady(p)&&inPickupZone(p,u);
+  const approach=walking?clamp((p.boardingTimer||0)/boardingInterval(),0,1):0;
+  const x=u.x-G.camX+(p.x-u.x)*approach;
   if(x<-140||x>W+140)return;
   const st=UT[u.type],name=UNIT_SPR[u.type],cfg=SPR_CFG[name],k=UNIT_SCALE[u.type];
   groundShadow(u.x,5,st.w*1.4*k);
@@ -1869,6 +1901,30 @@ function drawUnit(u){
   const kneel=(u.landing||u.work)?2:0;
   drawSprite(name,u.side,x-u.side*recoil,GROUND-bob+kneel,st.w,(u.moving?(u.moveDir||u.side):(u.aimDir||u.side))!==cfg.face,rot,true,u.flash>0?'hit':'',TEAM_RIM[u.side]);
   drawTracks(u,x);
+  if(u.type==='VAN'||u.type==='AA'){
+    for(const offset of [-11,11]){
+      cx.save();cx.translate(x+offset,GROUND-3);cx.rotate(u.phase*2*u.side);
+      cx.fillStyle='#1c2729';cx.beginPath();cx.arc(0,0,3.4,0,7);cx.fill();
+      cx.fillStyle='#acb2ac';cx.fillRect(-1.9,-.5,3.8,1);cx.restore();
+    }
+  }
+  if(u.rescue||u.pilot){
+    cx.fillStyle='#ffb03b';cx.fillRect(x-4,GROUND-14,8,6);
+    cx.strokeStyle='#ffe8b6';cx.lineWidth=2;
+    cx.beginPath();cx.moveTo(x+2,GROUND-12);cx.lineTo(x+4+Math.sin(G.anim*6)*4,GROUND-22);cx.stroke();
+  }else if(u.type==='VAN'){
+    cx.fillStyle=u.side===1?'#ffe491':'#ff7862';cx.fillRect(x-12,GROUND-17,15,2);
+    drawGlow('light',cx.fillStyle,x-6,GROUND-18,5+2*Math.cos(G.anim*7));
+  }else if(u.type==='ENG'){
+    cx.fillStyle='#ffcc59';cx.fillRect(x-3,GROUND-18,6,2);
+    if(u.work)drawGlow('muzzle','',x+6,GROUND-5,4+Math.sin(G.anim*35)*3);
+  }
+  if(foot&&u.moving){
+    cx.strokeStyle='#283530';cx.lineWidth=2;
+    for(const side of [-1,1]){
+      cx.beginPath();cx.moveTo(x,GROUND-6);cx.lineTo(x+side*stride*4,GROUND);cx.stroke();
+    }
+  }
   // muzzle glow when firing
   if(u.fireFlash>0&&u.type!=='VAN'){
     cx.save();cx.globalCompositeOperation='lighter';
@@ -1894,26 +1950,31 @@ function drawHeli(h){
   const tilt=h.pitch||0,phase=h.rotorPhase||0;
   cx.save();cx.translate(x,h.y+(h.settle||0)*2);cx.rotate(tilt);
   if(h.dir===1)cx.scale(-1,1);
-  drawSprite('heli',h.side,0,0,130,false,0,false);
-  // Local anchors match the 260 x 85 master, drawn at half size.
-  const mast=-10;
-  cx.fillStyle='rgba(170,177,168,'+(.07*(h.rotorSpeed??1))+')';
-  cx.beginPath();cx.ellipse(mast,-13,62,5.5,0,0,Math.PI*2);cx.fill();
-  for(let i=0;i<5;i++){
-    const a=phase-i*.19,sw=Math.cos(a)*61,depth=Math.sin(a)*5;
-    cx.strokeStyle='rgba(203,207,195,'+(.34-i*.055)+')';cx.lineWidth=1.4;
-    cx.beginPath();cx.moveTo(mast-sw,-13-depth);cx.lineTo(mast+sw,-13+depth);cx.stroke();
+  if(h.side===1&&sprImg('rescue')){
+    if(h.y<GROUND-25)cx.translate(0,Math.sin(G.anim*27)*.48);
+    drawRescueHeli(h,phase);
+  }else{
+    drawSprite('heli',h.side,0,0,130,false,0,false);
+    // Local anchors match the 260 x 85 master, drawn at half size.
+    const mast=-10;
+    cx.fillStyle='rgba(170,177,168,'+(.07*(h.rotorSpeed??1))+')';
+    cx.beginPath();cx.ellipse(mast,-13,62,5.5,0,0,Math.PI*2);cx.fill();
+    for(let i=0;i<5;i++){
+      const a=phase-i*.19,sw=Math.cos(a)*61,depth=Math.sin(a)*5;
+      cx.strokeStyle='rgba(203,207,195,'+(.34-i*.055)+')';cx.lineWidth=1.4;
+      cx.beginPath();cx.moveTo(mast-sw,-13-depth);cx.lineTo(mast+sw,-13+depth);cx.stroke();
+    }
+    cx.save();cx.translate(52,4.5);cx.rotate(phase*1.7);
+    cx.strokeStyle='rgba(205,211,195,.66)';cx.lineWidth=.9;cx.beginPath();
+    for(let i=0;i<5;i++){
+      const a=i*Math.PI*2/5;cx.moveTo(0,0);cx.lineTo(Math.cos(a)*3.7,Math.sin(a)*3.7);
+    }
+    cx.stroke();cx.restore();
+    const lamp=h.side===1?'#83ffbd':'#ff7364';
+    drawGlow('light',lamp,42,3,5);
+    cx.fillStyle=lamp;cx.beginPath();cx.arc(42,3,1.3,0,7);cx.fill();
+    if(Math.sin(G.anim*5+h.seed)>.94){cx.fillStyle='#fff';cx.fillRect(mast-1,-17,2,1.5);}
   }
-  cx.save();cx.translate(52,4.5);cx.rotate(phase*1.7);
-  cx.strokeStyle='rgba(205,211,195,.66)';cx.lineWidth=.9;cx.beginPath();
-  for(let i=0;i<5;i++){
-    const a=i*Math.PI*2/5;cx.moveTo(0,0);cx.lineTo(Math.cos(a)*3.7,Math.sin(a)*3.7);
-  }
-  cx.stroke();cx.restore();
-  const lamp=h.side===1?'#83ffbd':'#ff7364';
-  drawGlow('light',lamp,42,3,5);
-  cx.fillStyle=lamp;cx.beginPath();cx.arc(42,3,1.3,0,7);cx.fill();
-  if(Math.sin(G.anim*5+h.seed)>.94){cx.fillStyle='#fff';cx.fillRect(mast-1,-17,2,1.5);}
   if(h.cdGun>(h.side===1?GUN_CD:.16)-.035)drawGlow('heliMuzzle','',-57,8,19);
   cx.restore();
   // cargo / rearm labels
@@ -1922,7 +1983,7 @@ function drawHeli(h){
     cx.fillStyle='#ffd97a';cx.font='bold 10px '+FONT;
     cx.fillText('▲'+h.cargo,x,h.y-44);
   }
-  if(h.rearming&&!TOUCH.active){
+  if(h.side===1&&h.rearming&&!TOUCH.active&&!G.firstLight&&!G.replayView&&!landingCue(h)?.nearby){
     cx.fillStyle='#8dff8d';cx.font='bold 10px '+FONT;
     cx.fillText(h.service==='forward'?'FORWARD SERVICE':'HQ SERVICE',x,h.y-56);
   }
@@ -1932,7 +1993,7 @@ function drawHeli(h){
     cx.fillStyle=h.side===1?'#4db2ff':'#ff5548';
     cx.fillRect(x-24,h.y-38,48*(h.hp/h.maxhp),4);
   }
-  if(h.side===1&&!h.dead){
+  if(h.side===1&&!h.dead&&!G.firstLight&&G.state!=='menu'){
     const rx=x+h.dir*125,ry=h.y+3;
     const ready=1-clamp(h.cdGun/GUN_CD,0,1);
     cx.save();cx.strokeStyle='rgba(190,225,230,.55)';cx.lineWidth=1;
@@ -1955,7 +2016,7 @@ function drawHeli(h){
       if(!TOUCH.active)cx.fillText(h.cdMis<=0?'M • LOCK':'RELOADING',tx,ty-23);
     }
     if(h.y>=GROUND-130&&!TOUCH.active&&keys.KeyE){
-      const count=G.units.filter(u=>['INF','ENG'].includes(u.type)&&u.side===1&&Math.abs(u.x-h.x)<115).length;
+      const count=G.units.filter(u=>passengerNearby(h,u)).length;
       if(h.cargo||count){
         cx.font='bold 10px '+FONT;cx.textAlign='center';cx.fillStyle='#c6e8db';
         cx.fillText(h.cargo?'E • DROP '+h.cargo+' TROOPS':'E • PICK UP '+Math.min(4,count),x,h.y+39);
@@ -2067,285 +2128,7 @@ function drawThreatIndicator(x,y,onRight,label,color){
   cx.restore();
 }
 
-// ---------- HUD
-// Bottom panels start below the ground line so they never cover the lane, the home pad or spawning units.
-const HUD_BOTTOM={weapons:{x:14,y:H-76,w:306,h:64},dock:{x:328,y:H-76,w:620,h:64}};
-function drawHUD(){
-  G.buttons=[];
-
-  const p=G.helis[0];
-
-  function regBtn(id,x,y,w,h,onClick){
-    const isHover=mouse.x>=x&&mouse.x<=x+w&&mouse.y>=y&&mouse.y<=y+h;
-
-    G.buttons.push({id,x,y,w,h,onClick});
-    return isHover;
-  }
-
-  function drawKeycap(key,x,y,w,h,active){
-    cx.save();
-    cx.fillStyle=active?'#2b4870':'#172033';
-    cx.strokeStyle=active?'#70b0ff':'#3a4d70';
-    cx.lineWidth=1.5;
-    cx.beginPath();cx.roundRect(x,y,w,h,4);cx.fill();cx.stroke();
-    cx.fillStyle=active?'#ffffff':'#a0b6dc';
-    cx.font='bold 11px '+FONT;cx.textAlign='center';
-    cx.fillText(key,x+w/2,y+h/2+4);
-    cx.restore();
-  }
-
-  // 1. TOP-LEFT COCKPIT DASHBOARD (Hull, Lives, Funds, Score, Cargo)
-  {
-    const dw=370,dh=120,dx=14,dy=12;
-    cx.save();
-    const g=sceneGradient('cockpit');
-    cx.fillStyle=g;cx.fillRect(dx,dy,dw,dh);
-    cx.strokeStyle='rgba(77,178,255,.35)';cx.lineWidth=1.5;
-    cx.strokeRect(dx,dy,dw,dh);
-    // corner tech ticks
-    cx.fillStyle='#4db2ff';
-    cx.fillRect(dx-1,dy-1,5,2);cx.fillRect(dx-1,dy-1,2,5);
-    cx.fillRect(dx+dw-4,dy-1,5,2);cx.fillRect(dx+dw-1,dy-1,2,5);
-    cx.fillRect(dx-1,dy+dh-1,5,2);cx.fillRect(dx-1,dy+dh-4,2,5);
-    cx.fillRect(dx+dw-4,dy+dh-1,5,2);cx.fillRect(dx+dw-1,dy+dh-4,2,5);
-
-    // Row 1: Hull Integrity Bar + Heli Lives
-    cx.font='bold 10px '+FONT;cx.fillStyle='#8ba3cb';cx.textAlign='left';
-    cx.fillText('HULL INTEGRITY',dx+10,dy+16);
-
-    const hpPct=clamp(p.hp/p.maxhp,0,1);
-    const bw=140,bh=11,bx=dx+105,by=dy+7;
-    cx.fillStyle='#060912';cx.fillRect(bx,by,bw,bh);
-    cx.strokeStyle='#2c3854';cx.lineWidth=1;cx.strokeRect(bx,by,bw,bh);
-    const hpCol=hpPct>.5?'#4dff88':hpPct>.25?'#ffb84d':'#ff4d4d';
-    if(p.hp<25&&Math.sin(G.anim*10)>0){
-      cx.fillStyle='#ff2a2a';
-    }else{
-      cx.fillStyle=hpCol;
-    }
-    cx.fillRect(bx+1,by+1,(bw-2)*hpPct,bh-2);
-    // hp text
-    cx.font='bold 10px '+FONT;cx.fillStyle='#fff';cx.textAlign='center';
-    cx.fillText(Math.max(0,Math.ceil(p.hp))+'/'+p.maxhp,bx+bw/2,by+9);
-    if(p.hp<25&&Math.sin(G.anim*8)>0){
-      cx.font='bold 10px '+FONT;cx.fillStyle='#ff5548';cx.textAlign='left';
-      cx.fillText('CRITICAL!',bx+bw+8,by+9);
-    }else{
-      cx.font='bold 10px '+FONT;cx.fillStyle='#8ba3cb';cx.textAlign='left';
-      cx.fillText('LIVES',bx+bw+8,by+9);
-      for(let i=0;i<Math.max(0,G.lives);i++){
-        const lx=bx+bw+46+i*16,ly=by+5;
-        cx.fillStyle='#4db2ff';
-        cx.fillRect(lx-5,ly-1,10,4);
-        cx.fillRect(lx-1,ly-4,3,3);
-        cx.fillRect(lx-7,ly-5,14,1.5);
-        cx.fillRect(lx+3,ly-3,4,2);
-      }
-    }
-
-    // Row 2: Funds & Score
-    cx.font='bold 20px '+FONT;cx.fillStyle='#8dff8d';cx.textAlign='left';
-    cx.fillText('$'+G.funds,dx+10,dy+46);
-    const fundsWidth=cx.measureText('$'+G.funds).width;
-    cx.font='11px '+FONT;cx.fillStyle='#88a2c8';
-    cx.fillText('(+$'+incomeFor(1)+' / 3s)',dx+10+fundsWidth+8,dy+44);
-
-    cx.font='bold 12px '+FONT;cx.fillStyle='#ffd97a';cx.textAlign='right';
-    cx.fillText('★ SCORE '+G.score,dx+dw-12,dy+45);
-
-    // Row 3: Cargo Bay Module & Contextual Altitude Prompt
-    cx.font='bold 10px '+FONT;cx.textAlign='left';
-    cx.fillStyle=p.fuel<LOW_FUEL?'#ffb84d':'#8ba3cb';
-    cx.fillText('FUEL',dx+10,dy+64);
-    cx.fillStyle='#202c40';cx.fillRect(dx+52,dy+56,180,8);
-    cx.fillStyle=p.fuel<LOW_FUEL?'#ffb84d':'#73cbbc';cx.fillRect(dx+52,dy+56,180*p.fuel/100,8);
-    cx.fillText(p.fuel<=0?'RESERVE '+Math.ceil(p.reserve)+'s':Math.ceil(p.fuel)+'%'+(p.rearming?' REFUELING':''),dx+242,dy+64);
-    const cy0=dy+78;
-    cx.fillStyle='rgba(6,10,20,.8)';cx.fillRect(dx+8,cy0,dw-16,32);
-    cx.strokeStyle='rgba(50,70,105,.6)';cx.strokeRect(dx+8,cy0,dw-16,32);
-
-    cx.font='bold 10px '+FONT;cx.fillStyle='#8ba3cb';cx.textAlign='left';
-    cx.fillText('CARGO',dx+14,cy0+20);
-
-    for(let s=0;s<4;s++){
-      const sx=dx+56+s*32,sy=cy0+5,sw=28,sh=23;
-      const filled=s<p.cargo;
-      cx.fillStyle=filled?'rgba(77,178,255,.25)':'rgba(20,30,50,.5)';
-      cx.strokeStyle=filled&&G.selectedCargo===s?'#e4c991':filled?'#4db2ff':'#344464';
-      cx.lineWidth=1;cx.strokeRect(sx,sy,sw,sh);
-      if(filled){
-        cx.fillStyle='#ffd97a';cx.font='bold 12px '+FONT;cx.textAlign='center';
-        const passenger=cargoManifest(p)[s];cx.font='10px '+FONT;cx.fillText(passenger.pilot?'PIL':passenger.type,sx+sw/2,sy+11);
-        cx.fillStyle='#9bd29e';cx.fillRect(sx+3,sy+17,22*passenger.hp/UT[passenger.type].hp,3);
-        regBtn('cargo_'+s,sx,sy,sw,sh,()=>selectCargo(s));
-      }else{
-        cx.fillStyle='#445474';cx.font='10px '+FONT;cx.textAlign='center';
-        cx.fillText('·',sx+sw/2,sy+sh/2+3);
-      }
-    }
-
-    const lowAltitude=p.y>=GROUND-130;
-    if(lowAltitude){
-      const nearTroops=G.units.some(u=>['INF','ENG'].includes(u.type)&&u.side===1&&Math.abs(u.x-p.x)<115);
-      cx.textAlign='right';cx.font='bold 11px '+FONT;
-      if(p.cargo>0){
-        const blink=Math.sin(G.anim*8)>0;
-        cx.fillStyle=blink?'#4db2ff':'#8dff8d';
-        cx.fillText('[F] ONE  [E] ALL',dx+dw-14,cy0+20);
-      }else if(nearTroops){
-        const blink=Math.sin(G.anim*8)>0;
-        cx.fillStyle=blink?'#8dff8d':'#ffd97a';
-        cx.fillText('LAND / [E] BOARD',dx+dw-14,cy0+20);
-      }else{
-        cx.fillStyle='#7e94b8';
-        cx.fillText('NO TROOPS NEARBY',dx+dw-14,cy0+20);
-      }
-    }else{
-      cx.textAlign='right';cx.font='10px '+FONT;cx.fillStyle='#657a9e';
-      cx.fillText(p.cargo>0?(p.cargo+'/4 TROOPS'):'HOVER LOW TO LOAD',dx+dw-14,cy0+20);
-    }
-    cx.restore();
-  }
-
-  // 2. BOTTOM-LEFT WEAPON STRIP
-  {
-    const {x:ox,y:oy,w:ow,h:oh}=HUD_BOTTOM.weapons;
-    cx.save();
-    const g=sceneGradient('lowerPanel');
-    cx.fillStyle=g;cx.fillRect(ox,oy,ow,oh);
-    cx.strokeStyle='rgba(77,178,255,.35)';cx.lineWidth=1.5;
-    cx.strokeRect(ox,oy,ow,oh);
-    cx.font='bold 10px '+FONT;cx.textAlign='left';
-    if(p.rearming){
-      cx.fillStyle=Math.sin(G.anim*6)>0?'#8dff8d':'#4db2ff';
-      cx.fillText(p.service==='forward'?'FORWARD PAD: FUEL / HULL TO 75%':'HQ SERVICE: FUEL / HULL / AMMO',ox+2,oy-6);
-    }else{cx.fillStyle='#8ba3cb';cx.fillText('ORDNANCE',ox+2,oy-6);}
-    const c1=ox+8,c2=ox+158,r1=oy+9,r2=oy+37,count=(text,x,y,ok)=>{cx.font='bold 11px '+FONT;cx.textAlign='right';cx.fillStyle=ok;cx.fillText(text,x+140,y+13);};
-    drawKeycap('SPC',c1,r1,30,18,keys.Space);
-    cx.font='11px '+FONT;cx.fillStyle='#cdd6ea';cx.textAlign='left';cx.fillText('GUN',c1+37,r1+13);
-    count(p.cdGun<=0?'READY':'COOLING',c1,r1,p.cdGun<=0?'#8dff8d':'#ffb84d');
-    drawKeycap('B',c2,r1,20,18,keys.KeyB);
-    for(let b=0;b<8;b++){
-      const has=b<Math.floor(p.bombs);
-      cx.fillStyle=has?'#ffd97a':'#2a354c';
-      cx.beginPath();cx.arc(c2+33+b*11,r1+9,has?4:3,0,7);cx.fill();
-    }
-    count(Math.floor(p.bombs),c2,r1,p.bombs>=1?'#ffd97a':'#ff5548');
-    drawKeycap('M',c1,r2,20,18,keys.KeyM);
-    for(let m=0;m<4;m++){
-      const mx=c1+37+m*16,my=r2+9;
-      cx.fillStyle=m<Math.floor(p.mis)?'#ff5548':'#2a354c';
-      cx.beginPath();cx.moveTo(mx,my-5);cx.lineTo(mx+4,my+4);cx.lineTo(mx-4,my+4);cx.closePath();cx.fill();
-    }
-    count(Math.floor(p.mis)+'/4',c1,r2,p.mis>=1?'#ff7766':'#ff5548');
-    drawKeycap('C',c2,r2,20,18,keys.KeyC);
-    for(let f=0;f<FLARES;f++){
-      cx.fillStyle=f<Math.floor(p.flares)?'#4db2ff':'#2a354c';
-      cx.fillRect(c2+29+f*16,r2+5,8,8);
-    }
-    count(Math.floor(p.flares)+'/'+FLARES,c2,r2,p.flares>=1?'#4db2ff':'#ff5548');
-    cx.restore();
-  }
-
-  // 3. BOTTOM-CENTER UNIT REINFORCEMENT DOCK
-  {
-    const {x:dockX,y:dockY,w:dockW,h:dockH}=HUD_BOTTOM.dock;
-    cx.save();
-    const g=sceneGradient('lowerPanel');
-    cx.fillStyle=g;cx.fillRect(dockX,dockY,dockW,dockH);
-    cx.strokeStyle='rgba(77,178,255,.35)';cx.lineWidth=1.5;
-    cx.strokeRect(dockX,dockY,dockW,dockH);
-
-    cx.font='bold 10px '+FONT;cx.fillStyle='#8ba3cb';cx.textAlign='left';
-    cx.fillText('REINFORCEMENTS · PRESS 1-5 OR CLICK',dockX+2,dockY-6);
-
-    const cards=[
-      {key:'1',type:'INF',name:'INFANTRY',cost:20,sub:'Bunker Cap'},
-      {key:'2',type:'TANK',name:'BATTLE TANK',cost:120,sub:'Heavy Shells'},
-      {key:'3',type:'AA',name:'AA TRUCK',cost:160,sub:'Anti-Air'},
-      {key:'4',type:'VAN',name:'DEMO VAN',cost:250,sub:'Win Objective'},
-      {key:'5',type:'ENG',name:'ENGINEER',cost:40,sub:'Repair / Capture'},
-    ];
-    const cardW=116,cardH=50,cardGap=7;
-    cards.forEach((c,i)=>{
-      const cx0=dockX+7+i*(cardW+cardGap),cy0=dockY+7;
-      const isVan=c.type==='VAN';
-      const vanActive=isVan&&G.units.some(u=>u.side===1&&u.type==='VAN');
-      const canAfford=G.funds>=c.cost&&!vanActive;
-      const hover=regBtn('buy_'+c.type,cx0,cy0,cardW,cardH,()=>buy(1,c.type));
-
-      cx.fillStyle=hover&&canAfford?'#1a2a46':hover?'#22181c':vanActive?'#211e14':canAfford?'#101726':'#0e111a';
-      cx.fillRect(cx0,cy0,cardW,cardH);
-      cx.strokeStyle=hover&&canAfford?'#4db2ff':vanActive?'#ffb84d':canAfford?'#2e4162':'#222a3a';
-      cx.lineWidth=hover?2:1;
-      cx.strokeRect(cx0,cy0,cardW,cardH);
-
-      drawKeycap(c.key,cx0+6,cy0+6,20,18,hover);
-
-      // Stylized unit silhouette badge
-      const iconBoxX=cx0+5,iconBoxY=cy0+26,iconBoxW=36,iconBoxH=20;
-      cx.fillStyle=canAfford?'rgba(77,178,255,0.14)':'rgba(255,255,255,0.04)';
-      cx.fillRect(iconBoxX,iconBoxY,iconBoxW,iconBoxH);
-      cx.strokeStyle=canAfford?'rgba(77,178,255,0.4)':'rgba(255,255,255,0.1)';
-      cx.strokeRect(iconBoxX,iconBoxY,iconBoxW,iconBoxH);
-      const icCol=vanActive?'#ffb84d':canAfford?'#8dff8d':'#63708a';
-      cx.fillStyle=icCol;cx.strokeStyle=icCol;cx.lineWidth=1.2;
-      const midX=iconBoxX+iconBoxW/2,midY=iconBoxY+iconBoxH/2;
-      cx.save();cx.translate(midX,midY);cx.scale(1.4,1.15);cx.translate(-midX,-midY);
-      if(c.type==='INF'||c.type==='ENG'){
-        cx.beginPath();cx.arc(midX,midY-4,2.5,0,Math.PI*2);cx.fill();
-        cx.fillRect(midX-3,midY-1,6,6);
-        cx.fillRect(midX-3.5,midY+5,2.5,4);
-        cx.fillRect(midX+1,midY+5,2.5,4);
-        cx.fillRect(midX+2,midY-3,4.5,2);
-        if(c.type==='ENG'){cx.fillStyle='#ffe09a';cx.fillRect(midX-4,midY-7,8,2);}
-      }else if(c.type==='TANK'){
-        cx.fillRect(midX-7,midY+2,14,4);
-        cx.fillRect(midX-5,midY-2,10,4);
-        cx.fillRect(midX-2,midY-4,5,3);
-        cx.fillRect(midX+1,midY-3,7,2);
-      }else if(c.type==='AA'){
-        cx.fillRect(midX-7,midY+2,14,4);
-        cx.fillRect(midX-4,midY-1,7,3);
-        cx.beginPath();
-        cx.moveTo(midX,midY);cx.lineTo(midX+6,midY-6);
-        cx.moveTo(midX-2,midY);cx.lineTo(midX+4,midY-6);
-        cx.stroke();
-      }else if(c.type==='VAN'){
-        cx.fillRect(midX-7,midY-2,14,7);
-        cx.fillRect(midX-6,midY-5,8,3);
-        cx.fillStyle='#101726';cx.fillRect(midX+1,midY-4,3,2);
-        cx.fillStyle=icCol;
-        cx.beginPath();cx.arc(midX-4,midY+5,2,0,Math.PI*2);cx.arc(midX+4,midY+5,2,0,Math.PI*2);cx.fill();
-        const bOn=Math.sin(G.anim*10)>0;
-        cx.fillStyle=bOn?'#ff4444':'#ffd97a';
-        cx.fillRect(midX-3,midY-7,3,2);
-      }
-
-      cx.restore();
-      cx.font='bold 10px '+FONT;cx.textAlign='left';
-      cx.fillStyle=vanActive?'#ffb84d':canAfford?'#e4ebf5':'#5a6478';
-      cx.fillText(c.name,cx0+32,cy0+19);
-
-      cx.font='bold 10px '+FONT;
-      if(vanActive){
-        cx.fillStyle='#ffd97a';
-        cx.fillText('ACTIVE',cx0+48,cy0+38);
-      }else if(canAfford){
-        cx.fillStyle='#8dff8d';
-        cx.fillText('$'+c.cost,cx0+48,cy0+38);
-        cx.font='10px '+FONT;cx.fillStyle='#8ba3cb';
-
-      }else{
-        cx.fillStyle='#ff5548';
-        cx.fillText('$'+c.cost+' (-$'+(c.cost-G.funds)+')',cx0+48,cy0+38);
-      }
-    });
-    cx.restore();
-  }
-
-  // 4. TOP-RIGHT TACTICAL RADAR
-  {
+function drawRadarPanel(){
     const jammed=radarJammed();
     const {x:rx,y:ry,w:rw,h:rh}=RADAR_BOUNDS;
     cx.save();
@@ -2358,8 +2141,8 @@ function drawHUD(){
       cx.beginPath();cx.moveTo(gx,ry);cx.lineTo(gx,ry+rh);cx.stroke();
     }
     cx.font='bold 10px '+FONT;
-    cx.fillStyle='#4db2ff';cx.textAlign='left';cx.fillText('BLUE HQ',rx+4,ry+rh-4);
-    cx.fillStyle='#ff5548';cx.textAlign='right';cx.fillText('RED HQ',rx+rw-4,ry+rh-4);
+    cx.fillStyle='#89dcba';cx.textAlign='left';cx.fillText('HQ',rx+4,ry+13);
+    cx.fillStyle='#ff9685';cx.textAlign='right';cx.fillText('HQ',rx+rw-4,ry+13);
 
     if(jammed){cx.fillStyle='#ffd070';cx.textAlign='center';cx.fillText('JAMMED',rx+rw/2,ry+12);}
     const mx=x=>rx+(x/WORLD)*rw;
@@ -2434,91 +2217,11 @@ function drawHUD(){
     cx.strokeStyle='rgba(255,255,255,.5)';cx.lineWidth=1;
     cx.strokeRect(camL,ry+1,camW,rh-2);
 
-    cx.font='10px '+FONT;cx.fillStyle='rgba(160,190,230,.7)';cx.textAlign='center';
-    cx.fillText((G.scanTimer>0?'SCANNING • MOVE TO RETURN':'RADAR • CLICK TO SCAN'),rx+rw/2,ry-4);
+    if(G.scanTimer>0)flightTag('Move to return',rx+rw/2,ry+rh+21,'#fbe3aa');
     cx.restore();
-  }
 
-  // 5. AUDIO TOGGLE BUTTON
-  {
-    const abw=126,abh=24,abx=W-abw-16,aby=82;
-    const isHover=regBtn('audio_btn',abx,aby,abw,abh,()=>toggleAudio());
-    cx.save();
-    cx.fillStyle=isHover?'#253550':'#101726';
-    cx.strokeStyle=isHover?'#70b0ff':'#2e4162';
-    cx.lineWidth=1;cx.beginPath();cx.roundRect(abx,aby,abw,abh,3);cx.fill();cx.stroke();
-    cx.font='bold 10px '+FONT;cx.fillStyle=AUDIO_MUTED?'#ff8877':'#8dff8d';cx.textAlign='center';
-    cx.fillText(AUDIO_MUTED?'🔇 SOUND: MUTED':'🔊 SOUND: ON',abx+abw/2,aby+abh/2+3);
-    cx.restore();
-  }
-
-  // 6. PRIORITY STRATEGIC ALERT BANNER
-  if(G.bannerAlert&&G.bannerAlert.timer>0){
-    const bw=620,bh=46,bx=W/2-bw/2,by=14;
-    cx.save();
-    const g=sceneGradient('alert');
-    cx.fillStyle=g;cx.fillRect(bx,by,bw,bh);
-    cx.strokeStyle='#ff4444';cx.lineWidth=2;cx.strokeRect(bx,by,bw,bh);
-
-    const numSt=5;
-    for(let s=0;s<numSt;s++){
-      const sx0=bx+s*12+((G.anim*30)%12);
-      cx.fillStyle='rgba(255,200,50,.35)';
-      cx.beginPath();cx.moveTo(sx0,by);cx.lineTo(sx0+6,by);cx.lineTo(sx0-2,by+bh);cx.lineTo(sx0-8,by+bh);cx.fill();
-      const sx1=bx+bw-60+s*12+((G.anim*30)%12);
-      cx.beginPath();cx.moveTo(sx1,by);cx.lineTo(sx1+6,by);cx.lineTo(sx1-2,by+bh);cx.lineTo(sx1-8,by+bh);cx.fill();
-    }
-
-    const blink=Math.sin(G.anim*10)>0;
-    cx.font='bold 14px '+FONT;cx.fillStyle=blink?'#fff':'#ffd97a';cx.textAlign='center';
-    cx.fillText(G.bannerAlert.title,W/2,by+20);
-    cx.font='bold 11px '+FONT;cx.fillStyle='#ffc0b8';
-    cx.fillText(G.bannerAlert.sub,W/2,by+36);
-    cx.restore();
-  }
-
-  // 6b. MASTER CAUTION SYSTEM (CRITICAL HULL INTEGRITY)
-  if(p&&!p.dead&&(p.hp<p.maxhp*.25||p.fuel<LOW_FUEL)){
-    const blink=Math.sin(G.anim*10)>0;
-    const cw=350,ch=42,cx0=W/2-cw/2,cy0=H/2-124;
-    cx.save();
-    const hullCritical=p.hp<p.maxhp*.25;
-    cx.fillStyle=hullCritical?(blink?'rgba(180,20,20,.92)':'rgba(60,10,10,.88)'):(blink?'rgba(115,72,12,.92)':'rgba(48,32,12,.88)');
-    cx.fillRect(cx0,cy0,cw,ch);
-    cx.strokeStyle=hullCritical&&blink?'#ff4d4d':'#ffaa33';cx.lineWidth=2;
-    cx.strokeRect(cx0,cy0,cw,ch);
-    // Corner caution brackets
-    cx.fillStyle='#ffdd55';
-    cx.fillRect(cx0,cy0,8,3);cx.fillRect(cx0,cy0,3,8);
-    cx.fillRect(cx0+cw-8,cy0,8,3);cx.fillRect(cx0+cw-3,cy0,3,8);
-    cx.fillRect(cx0,cy0+ch-3,8,3);cx.fillRect(cx0,cy0+ch-8,3,8);
-    cx.fillRect(cx0+cw-8,cy0+ch-3,8,3);cx.fillRect(cx0+cw-3,cy0+ch-8,3,8);
-
-    cx.font='bold 12px '+FONT;cx.textAlign='center';
-    cx.fillStyle=blink?'#ffffff':'#ffcc44';
-    const hpLeft=Math.max(0,Math.round((p.hp/p.maxhp)*100));
-    cx.fillText(p.hp<p.maxhp*.25?'MASTER CAUTION • HULL '+hpLeft+'%':p.fuel<=0?(p.reserve>0?'RESERVE '+Math.ceil(p.reserve)+'s • LAND NOW':'ENGINE OUT • LAND'):'MASTER CAUTION • LOW FUEL',W/2,cy0+17);
-    cx.font='10px '+FONT;cx.fillText('LAND AT HQ OR A FRIENDLY FORWARD PAD',W/2,cy0+32);
-    // cockpit pulsing perimeter vignette
-    cx.fillStyle=blink?'rgba(255,20,20,0.09)':'rgba(255,20,20,0.03)';
-    cx.fillRect(0,0,5,H);cx.fillRect(W-5,0,5,H);
-    cx.restore();
-  }
-
-  // 7. CABLE HAZARD PROXIMITY WARNING
-  if(G.cableWarning>0.05){
-    const blink=Math.sin(G.anim*12)>0;
-    cx.save();
-    cx.globalAlpha=clamp(G.cableWarning,0,1);
-    cx.fillStyle='rgba(255,40,20,.12)';
-    cx.fillRect(W/2-180,H/2-70,360,40);
-    cx.strokeStyle=blink?'#ff3322':'#ffaa33';cx.lineWidth=2;
-    cx.strokeRect(W/2-180,H/2-70,360,40);
-    cx.font='bold 15px '+FONT;cx.fillStyle=blink?'#ffffff':'#ffcc44';cx.textAlign='center';
-    cx.fillText('⚠️ WARNING: BARRAGE CABLE HAZARD ⚠️',W/2,H/2-44);
-    cx.restore();
-  }
-
+}
+function drawThreats(p){
   // 7b. INCOMING MISSILE: label and bearing tick stay with the helicopter, where the pilot is looking
   const inbound=incomingMissile();
   if(inbound){
@@ -2527,7 +2230,7 @@ function drawHUD(){
     cx.fillStyle=blink?'rgba(170,22,16,.92)':'rgba(70,12,10,.9)';cx.fillRect(bx-112,by-12,224,22);
     cx.strokeStyle=blink?'#ff6a5c':'#ffaa33';cx.lineWidth=1.5;cx.strokeRect(bx-112,by-12,224,22);
     cx.font='bold 11px '+FONT;cx.textAlign='center';cx.fillStyle=blink?'#ffffff':'#ffd9a0';
-    cx.fillText('MISSILE INBOUND · [C] FLARES',bx,by+3);
+    cx.fillText(flightWarning(p),bx,by+3);
     const a=Math.atan2(inbound.y-p.y,inbound.x-p.x);
     cx.translate(hx+Math.cos(a)*78,p.y+Math.sin(a)*78);cx.rotate(a);
     cx.fillStyle='#ff6a5c';cx.beginPath();cx.moveTo(9,0);cx.lineTo(-5,-6);cx.lineTo(-5,6);cx.closePath();cx.fill();
@@ -2543,8 +2246,7 @@ function drawHUD(){
         const onRight=vx>W/2;
         const arrowX=onRight?W-30:30;
         const arrowY=GROUND-36;
-        const dist=Math.abs(Math.round(v.x-PLAYER_X));
-        drawThreatIndicator(arrowX,arrowY,onRight,'VAN ~'+formatETA(Math.max(0,(v.x-PLAYER_X-70)/UT.VAN.spd))+' TO HQ','#ff4444');
+            drawThreatIndicator(arrowX,arrowY,onRight,'VAN ~'+formatETA(Math.max(0,(v.x-PLAYER_X-70)/UT.VAN.spd))+' TO HQ','#ff4444');
       }
     }
     const eHeli=G.helis[1];
@@ -2564,38 +2266,12 @@ function drawHUD(){
     cx.fillStyle=threat.level?'#ffb16f':'#b5cbd0';cx.textAlign='right';cx.font='bold 12px '+FONT;
     cx.fillText('HQ BREACH ~'+formatETA(threat.seconds)+(threat.level?' • INTERCEPT NOW':''),W-18,125);
   }
-  if(G.tutorial){
-    const hint=tutorialHint(),y=G.tutorial.advanced?124:94;
-    cx.font='bold 12px '+FONT;cx.textAlign='center';
-    const tw=cx.measureText(hint).width;
-    cx.fillStyle='rgba(9,20,24,.88)';cx.fillRect(W/2-tw/2-12,y-16,tw+24,24);
-    cx.strokeStyle='rgba(125,214,176,.6)';cx.lineWidth=1;cx.strokeRect(W/2-tw/2-12,y-16,tw+24,24);
-    cx.fillStyle='#c6f0df';cx.fillText(hint,W/2,y);
-  }
-  // 9. COMBAT MESSAGE LOG
-  cx.textAlign='center';
-  G.msgs.filter(m=>m.kind!=='routine').forEach((m,i)=>{
-    cx.save();
-    cx.globalAlpha=m.age>2.4?1-(m.age-2.4)/.8:1;
-    const msgY=116+i*24;
-    cx.font='bold 13px '+FONT;
-    const tw=cx.measureText(m.text).width;
-    cx.fillStyle='rgba(6,10,20,.85)';
-    cx.fillRect(W/2-tw/2-10,msgY-13,tw+20,18);
-    cx.strokeStyle='rgba(80,110,160,.4)';cx.lineWidth=1;
-    cx.strokeRect(W/2-tw/2-10,msgY-13,tw+20,18);
-    cx.fillStyle=m.color;
-    cx.fillText(m.text,W/2,msgY);
-    cx.restore();
-  });
-
-
 }
 
 function dim(){cx.fillStyle='rgba(4,6,14,.78)';cx.fillRect(0,0,W,H);}
 
 // ---------- MENU, PAUSE, CONTROLS AND DEBRIEF
-const MENU_PANEL={x:W/2-450,y:H/2-260,w:900,h:520};
+const MENU_PANEL={x:54,y:45,w:542,h:625};
 function overlayPanel(x,y,w,h,edge='rgba(77,178,255,.45)',top='rgba(10,16,32,.96)'){
   const g=cx.createLinearGradient(x,y,x,y+h);
   g.addColorStop(0,top);g.addColorStop(1,'rgba(6,10,22,.96)');
@@ -2610,56 +2286,9 @@ function drawOverlays(){
   if(OVERLAY&&(G.state==='menu'||G.paused)){drawControls();return;}
   OVERLAY='';
   if(G.state==='menu')drawMenu();
-  if(G.paused)drawPause();
+  if(G.command)drawCommand();
+  else if(G.paused)drawPause();
   if(G.state==='over'||G.state==='win')drawDebrief();
-}
-
-function drawMenu(){
-  const {x:mx,y:my,w:mw,h:mh}=MENU_PANEL,primary=primarySortie(),mode=DIFFICULTIES[SETTINGS.difficulty];
-  dim();cx.save();overlayPanel(mx,my,mw,mh);
-  cx.textAlign='center';cx.font='bold 56px '+FONT;
-  cx.fillStyle='#ff5548';cx.fillText('RESCUE RAIDERS',W/2+3,my+69);
-  cx.fillStyle='#4db2ff';cx.fillText('RESCUE RAIDERS',W/2,my+66);
-  cx.font='bold 13px '+FONT;cx.fillStyle='#ffd97a';
-  cx.fillText('FLY THE HELICOPTER · COMMAND THE CONVOY · BRING YOUR PEOPLE HOME',W/2,my+96);
-
-  // Left: what to fly. The large button follows the player: lessons first, then whatever they flew last.
-  const lx=mx+40,lw=400;
-  overlayLabel('FLY',lx,my+132);
-  experienceButton('start_btn','▶ '+primary.label.toUpperCase()+'  ·  ENTER',lx,my+142,lw,()=>{primary.start();SFX.blip();},false,{h:54,primary:true,size:17});
-  overlayLabel('MISSIONS',lx,my+224);
-  experienceButton('quick','Quick battle  [Q]',lx,my+234,196,startQuickBattle);
-  experienceButton('campaign','New campaign  [C]',lx+204,my+234,196,()=>startCampaign());
-  experienceButton('resume',PROGRESS.checkpoint===null?'Resume campaign · no checkpoint yet':'Resume campaign · mission '+(PROGRESS.checkpoint+1)+'  [U]',lx,my+270,lw,resumeCampaign,false,{disabled:PROGRESS.checkpoint===null});
-  overlayLabel('LESSONS · A FEW MINUTES EACH',lx,my+328);
-  LESSONS.forEach((lesson,i)=>experienceButton('lesson_'+lesson.id,(PROGRESS.lessons>i?'✓ ':'')+lesson.short+'  ['+lesson.key+']',lx+i*136,my+338,128,lesson.start));
-  cx.fillStyle='rgba(10,14,24,.8)';cx.fillRect(lx,my+392,lw,86);
-  cx.strokeStyle='rgba(60,88,135,.4)';cx.lineWidth=1;cx.strokeRect(lx,my+392,lw,86);
-  cx.font='11px '+FONT;cx.textAlign='left';
-  [['#8dff8d','Escort your Demo Van to the enemy HQ to win.'],['#4db2ff','Capture bunkers with 3 infantry: each pays $5 income.'],
-   ['#ffb84d','Enemy balloon cables shred your helicopter: fly over.'],['#ff8877','Stop the enemy Van before it reaches your HQ.']]
-    .forEach(([color,text],i)=>{cx.fillStyle=color;cx.fillText('• '+text,lx+12,my+412+i*18);});
-
-  // Right: how the next sortie is set up.
-  const rx=mx+480,rw=380;
-  overlayLabel('DIFFICULTY',rx,my+132);
-  [['recruit','1 Recruit'],['normal','2 Normal'],['veteran','3 Veteran']].forEach(([id,label],i)=>
-    experienceButton('mode_'+id,label,rx+i*130,my+142,120,()=>setDifficulty(id),SETTINGS.difficulty===id,{h:32}));
-  cx.font='11px '+FONT;cx.fillStyle='#9ebbb3';cx.textAlign='left';
-  cx.fillText('Funds $'+mode.funds+' · incoming damage '+Math.round(mode.damage*100)+'% · enemy orders every '+mode.interval+'s',rx,my+194);
-  overlayLabel('BATTLEFIELD',rx,my+224);
-  experienceButton('weather','Weather: '+weatherLabel(),rx,my+234,186,cycleWeather);
-  experienceButton('night',SETTINGS.night?'Night operations':'Day operations',rx+194,my+234,186,toggleNight,SETTINGS.night);
-  overlayLabel('THIS DEVICE',rx,my+292);
-  experienceButton('menu_audio',AUDIO_MUTED?'Sound: off':'Sound: on',rx,my+302,186,toggleAudio);
-  experienceButton('fullscreen',isFullscreen()?'Leave fullscreen':'Fullscreen',rx+194,my+302,186,toggleFullscreen,isFullscreen(),{disabled:!fullscreenAvailable()});
-  overlayLabel('REFERENCE',rx,my+360);
-  experienceButton('controls','Controls: keyboard and gamepad  [H]',rx,my+370,rw,()=>{OVERLAY='controls';});
-  cx.font='11px '+FONT;cx.fillStyle='#7e94b8';cx.textAlign='left';
-  cx.fillText('A gamepad works as soon as you press a button on it.',rx,my+426);
-  cx.fillText('Progress and preferences stay in this browser.',rx,my+444);
-  if(PROGRESS.sessionOnly){cx.fillStyle='#e1bf89';cx.fillText('Storage unavailable: checkpoints last only in this tab.',rx,my+462);}
-  cx.restore();
 }
 
 function drawPause(){
@@ -2684,12 +2313,12 @@ const CONTROL_GUIDE=[
   ['FLIGHT AND WEAPONS',[['WASD / arrows','Fly'],['Space','Fire the gun (hold)'],['B','Hold to preview a bomb,\nrelease to drop'],['M','Missile at nearest target'],
     ['C','Flares: decoy a missile'],['E','Board low, unload low,\nparachute one troop aloft'],['Q / F','Select passenger / drop it'],['J','Bail out when the hull\nis critical'],['P / Esc','Pause']]],
   ['COMMAND',[['1 – 5','Deploy infantry, tank, AA\ntruck, Demo Van, engineer'],['Tab','Group: all, infantry,\narmor, support'],['Z / X / V','Advance / hold / rally\nat the helicopter'],
-    ['Click radar','Look at a sector'],['Enter','Start, retry or continue'],['R','Replay after a debrief'],['H','This reference']]],
+    ['Click radar','Look at a sector'],['Enter','Start, retry or continue'],['R','Command in flight,\nreplay after debrief'],['H','This reference']]],
   ['GAMEPAD',[['Left stick','Fly; release to hover'],['A / RT','Fire the gun'],['X','Hold to preview a bomb,\nrelease to drop'],['B / Y','Missile / flares'],
     ['RB','Board or unload'],['LB / LT','Select passenger / drop it'],['D-pad','Up advance, down hold,\nleft rally, right: group'],['Start','Pause or confirm']]]
 ];
 function drawControls(){
-  const {x:mx,y:my,w:mw,h:mh}=MENU_PANEL;
+  const mx=165,my=90,mw=950,mh=540;
   dim();cx.save();overlayPanel(mx,my,mw,mh);
   cx.font='bold 30px '+FONT;cx.fillStyle='#ffffff';cx.textAlign='center';cx.fillText('CONTROLS',W/2,my+52);
   CONTROL_GUIDE.forEach(([title,rows],column)=>{
@@ -2708,55 +2337,12 @@ function drawControls(){
   cx.restore();
 }
 
-function drawDebrief(){
-  dim();
-  const win=G.state==='win',dw=720,dh=500,dx=W/2-dw/2,dy=H/2-dh/2;
-  cx.save();overlayPanel(dx,dy,dw,dh,win?'#4dff88':'#ff5548',win?'rgba(10,26,20,.96)':'rgba(28,12,14,.96)');
-    cx.font='bold 46px '+FONT;
-    cx.fillStyle=win?'#8dff8d':'#ff5548';cx.textAlign='center';
-    cx.fillText(win?'MISSION ACCOMPLISHED':'MISSION FAILED',W/2,dy+54);
-
-    cx.font='14px '+FONT;cx.fillStyle='#cdd6ea';
-    cx.fillText(G.endMsg||(win?'Enemy HQ Completely Obliterated!':'Tactical Objectives Lost.'),W/2,dy+84);
-
-    const rating=sortieRating(),stars='⭐'.repeat(rating.stars),rank=rating.rank,par=sortiePar();
-
-    cx.font='bold 22px '+FONT;cx.fillStyle='#ffd97a';
-    cx.fillText(stars+' '+rank+' '+stars,W/2,dy+124);
-
-    const gridX=dx+40,gridY=dy+150,gridW=dw-80,cardW=(gridW-20)/2,cardH=68;
-    const statsList=[
-      {title:'HOSTILE CASUALTIES',val:(G.stats?G.stats.kills:G.kills)+' KILLS',sub:'Ground & Armor eliminated'},
-      {title:'REINFORCEMENTS DEPLOYED',val:(G.stats?(G.stats.deployed.ENG+G.stats.deployed.INF+G.stats.deployed.TANK+G.stats.deployed.AA+G.stats.deployed.VAN):0)+' UNITS',sub:'Infantry & Armor deployed'},
-      {title:'BUNKERS SECURED',val:(G.stats?G.stats.bunkersCap:0)+' CAPTURED',sub:'Airspace defense balloons'},
-      {title:'FLIGHT TIME & SCORE',val:formatETA(G.time)+'  |  '+G.score+' PTS',sub:par?'Three stars: no helicopter lost, under '+formatETA(par):'Combat duration & score'},
-    ];
-
-    statsList.forEach((st,i)=>{
-      const row=Math.floor(i/2),col=i%2;
-      const sx=gridX+col*(cardW+20),sy=gridY+row*(cardH+12);
-      cx.fillStyle='rgba(14,20,36,.8)';cx.fillRect(sx,sy,cardW,cardH);
-      cx.strokeStyle='rgba(60,88,135,.4)';cx.strokeRect(sx,sy,cardW,cardH);
-
-      cx.font='bold 10px '+FONT;cx.fillStyle='#8ba3cb';cx.textAlign='left';
-      cx.fillText(st.title,sx+14,sy+20);
-      cx.font='bold 16px '+FONT;cx.fillStyle='#ffd97a';
-      cx.fillText(st.val,sx+14,sy+42);
-      cx.font='10px '+FONT;cx.fillStyle='#7e94b8';
-      cx.fillText(st.sub,sx+14,sy+58);
-    });
-
-    experienceButton('debrief_fly_again',sortieLabel()+'  ·  Enter',W/2-225,dy+dh-76,300,()=>{nextSortie();SFX.blip();},false,{h:48,primary:true,size:14});
-    experienceButton('debrief_menu','Main menu',W/2+85,dy+dh-76,140,quitToMenu,false,{h:48,size:13});
-  cx.restore();
-}
-
 const RADAR_BOUNDS={x:W-376,y:12,w:360,h:64};
 function insideRect(x,y,rect){
   return x>=rect.x&&x<=rect.x+rect.w&&y>=rect.y&&y<=rect.y+rect.h;
 }
 function radarHit(x,y){
-  return G.state==='play'&&!G.paused&&!G.replay&&insideRect(x,y,RADAR_BOUNDS);
+  return G.state==='play'&&!G.firstLight&&!G.paused&&!G.replay&&insideRect(x,y,RADAR_BOUNDS);
 }
 function updateCanvasCursor(){
   const hover=G.buttons.some(b=>!b.disabled&&insideRect(mouse.x,mouse.y,b))||radarHit(mouse.x,mouse.y);
@@ -2831,16 +2417,21 @@ function frame(t){
   pausedSceneDrawn=idle;
 }
 function aiTick(dt){
-  if(G.tutorial)return;
+  if(G.tutorial||G.firstLight)return;
   G.aiAccum+=dt;
   if(G.aiAccum>=difficulty().interval){G.aiAccum-=difficulty().interval;aiDecide();}
 }
 if(document.addEventListener)document.addEventListener('fullscreenchange',invalidateScene);
 addEventListener('resize',()=>{CANVAS_STALE=true;});
-requestAnimationFrame(frame);
 </script>
 <script src="experience.js"></script>
 <script src="operations.js"></script>
+<script src="landscape.js"></script>
+<script src="flight-deck.js"></script>
+<script>
+if(G.state==='menu'&&primarySortie().id==='rescue')startFirstLight();
+</script>
 <script src="mobile.js"></script>
+<script>requestAnimationFrame(frame);</script>
 </body>
 </html>

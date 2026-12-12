@@ -17,15 +17,17 @@ function loadProgress(){
     if(['recruit','normal','veteran'].includes(prefs.difficulty))SETTINGS.difficulty=prefs.difficulty;
     if([0,.35,1].includes(prefs.shake))SETTINGS.shake=prefs.shake;
     if(['clear','gusts','rain'].includes(prefs.weather))SETTINGS.weather=prefs.weather;
+    for(const key of ['master','music','effects'])if(Number.isFinite(prefs[key]))SETTINGS[key]=clamp(prefs[key],0,1);
+    SETTINGS.floating=prefs.floating===true;
     if(typeof prefs.night==='boolean')SETTINGS.night=prefs.night;
     if(typeof prefs.muted==='boolean')AUDIO_MUTED=prefs.muted;
-    return {version:1,checkpoint:Number.isInteger(data.checkpoint)&&data.checkpoint>=0&&data.checkpoint<3?data.checkpoint:null,complete:data.complete===true,
+    return {version:1,firstLight:data.firstLight===true,checkpoint:Number.isInteger(data.checkpoint)&&data.checkpoint>=0&&data.checkpoint<3?data.checkpoint:null,complete:data.complete===true,
       lastMode:MODES.includes(data.lastMode)?data.lastMode:null,lessons:Number.isInteger(data.lessons)?clamp(data.lessons,0,3):0};
   }catch{return fallback;}
 }
 const PROGRESS=loadProgress();
 function saveProgress(){
-  try{localStorage.setItem('rescue-raiders.operations.v1',JSON.stringify({...PROGRESS,preferences:{difficulty:SETTINGS.difficulty,shake:SETTINGS.shake,weather:SETTINGS.weather||'clear',night:!!SETTINGS.night,muted:AUDIO_MUTED}}));PROGRESS.sessionOnly=false;return true;}
+  try{localStorage.setItem('rescue-raiders.operations.v1',JSON.stringify({...PROGRESS,preferences:{master:SETTINGS.master,music:SETTINGS.music,effects:SETTINGS.effects,floating:SETTINGS.floating,difficulty:SETTINGS.difficulty,shake:SETTINGS.shake,weather:SETTINGS.weather||'clear',night:!!SETTINGS.night,muted:AUDIO_MUTED}}));PROGRESS.sessionOnly=false;return true;}
   catch{PROGRESS.sessionOnly=true;return false;}
 }
 function setDifficulty(id){if(Object.hasOwn(DIFFICULTIES,id)){SETTINGS.difficulty=id;saveProgress();}}
@@ -44,6 +46,8 @@ function primarySortie(){
   const campaign=PROGRESS.checkpoint!==null?{id:'campaign',label:'Resume campaign · mission '+(PROGRESS.checkpoint+1),start:resumeCampaign}:{id:'campaign',label:'Start campaign',start:()=>startCampaign()};
   if(PROGRESS.lastMode==='quick')return {id:'quick',label:'Quick battle',start:startQuickBattle};
   if(PROGRESS.lastMode==='campaign')return campaign;
+  if(!PROGRESS.lastMode&&(PROGRESS.firstLight||PROGRESS.checkpoint!==null))return campaign;
+  if(!PROGRESS.lastMode&&!PROGRESS.lessons)return {id:'rescue',label:'First Light',start:startFirstLight};
   const lesson=LESSONS[PROGRESS.lessons];
   return lesson?{id:lesson.id,label:PROGRESS.lessons?'Next lesson: '+lesson.name:'Start training',start:lesson.start}:campaign;
 }
@@ -63,13 +67,15 @@ function applyWind(h,dt){
   h.vx+=windAt(G.time)*factor*dt;
 }
 function returnGuidance(p=G.helis[0]){
-  if(p.dead||G.tutorial&&!G.tutorial.combat)return null;
-  const pads=[{x:PLAYER_X,name:'HQ',kind:'hq'},...G.bunkers.filter(b=>b.owner===1).map(b=>({x:forwardPadX(b),name:'Forward pad',kind:'forward'}))];
+  if(p.dead||G.firstLight||G.tutorial&&!G.tutorial.combat)return null;
+  const pads=[{x:HOME_PAD,name:'HQ',kind:'hq'},...G.bunkers.filter(b=>b.owner===1).map(b=>({x:forwardPadX(b),name:'Forward pad',kind:'forward'}))];
   const pad=pads.sort((a,b)=>Math.abs(a.x-p.x)-Math.abs(b.x-p.x))[0];
   const distance=Math.abs(pad.x-p.x),direction=Math.sign(pad.x-p.x)||-1;
   const speed=clamp(170+direction*windAt(G.time)*.25,110,195);
   const seconds=distance/speed+Math.max(0,GROUND-22-p.y)/110+5;
   const fuel=seconds*FUEL_BURN*(1+speed/430),warning=p.fuel<=fuel+8;
+  if(distance<=4&&p.service===pad.kind)return {...pad,distance,seconds:0,fuel:0,warning:false,label:pad.name+' · Servicing'};
+  if(distance<=4)return {...pad,distance,seconds,fuel,warning,label:pad.name+' · Descend to service'};
   return {...pad,distance,seconds,fuel,warning,label:`${direction<0?'◀':'▶'} ${pad.name} ${Math.round(distance)}m · ~${Math.ceil(fuel)}% fuel${warning?' · RETURN':''}`};
 }
 function unitGroup(u){return ['INF','ENG'].includes(u.type)?'infantry':u.type==='TANK'?'armor':'support';}
@@ -91,7 +97,7 @@ function canPass(u,o){return u.side===o.side&&(vanDash(u)||formationOn(u.side)&&
 function convoyLeaders(){
   const sides={1:{},'-1':{}};
   for(const u of G.units){
-    if(u.rescue||u.pilot||u.side===-1&&!u.aiReleased)continue;
+    if(u.rescue||u.pilot||u.awaitingPickup||u.side===-1&&!u.aiReleased)continue;
     const role=u.type==='TANK'?'tank':u.type==='INF'||u.type==='AA'?'escort':null;
     if(!role)continue;
     const leaders=sides[u.side],prior=leaders[role];
@@ -116,8 +122,20 @@ function enemyMovement(u,leads){
   if(!u.aiReleased)return {move:false,dir:-1};
   return convoyMovement(u,leads);
 }
-function radio(message){if(G.time<G.radioUntil)return;G.radio={text:message,until:G.time+5};G.radioUntil=G.time+9;SFX.blip();}
+function radio(message){if(G.time<G.radioUntil)return;G.radio={text:message,until:G.time+5};G.radioUntil=G.time+9;if(AC){noise(.16,2300,.045);SFX.blip();}}
+const ROUTE=[
+  {x:1700,name:'Pine Ridge'},{x:3600,name:'River Bridge'},
+  {x:5350,name:'Mill Works'},{x:7100,name:'East Junction'}
+];
 function updateOperations(dt){
+  if(escortMission()){
+    const van=G.units.find(u=>u.side===1&&u.type==='VAN');
+    const sector=van&&ROUTE.findLast(stop=>van.x>=stop.x);
+    if(sector&&G.sector!==sector.name&&G.time>=G.radioUntil){
+      G.sector=sector.name;
+      radio('Convoy passing '+sector.name);
+    }
+  }
   const waiting=G.units.filter(u=>u.side===-1&&!u.aiReleased&&u.type!=='ENG');
   G.enemyMuster=waiting.length?G.enemyMuster+dt:0;
   if(waiting.length&&((waiting.some(u=>u.type==='TANK')&&waiting.some(u=>u.type==='AA')&&waiting.filter(u=>u.type==='INF').length>=3)||G.enemyMuster>45)){
@@ -130,7 +148,7 @@ function updateOperations(dt){
   }
   if(G.radio&&G.time>G.radio.until)G.radio=null;
 }
-function canBailout(){const p=G.helis[0];return G.state==='play'&&!G.tutorial&&!p.dead&&p.hp<=35&&p.y<GROUND-130&&G.lives>1;}
+function canBailout(){const p=G.helis[0];return G.state==='play'&&!G.firstLight&&!G.tutorial&&!p.dead&&p.hp<=35&&p.y<GROUND-130&&G.lives>1;}
 function bailout(){
   if(!canBailout())return false;
   const p=G.helis[0],x=p.x,y=p.y,vx=p.vx;
@@ -143,8 +161,11 @@ function bailout(){
 function recoveryMarker(){
   const pilot=G.units.find(u=>u.pilot)||G.paratroopers.find(u=>u.pilot);
   if(!pilot||G.replayView)return;
-  const x=clamp(pilot.x-G.camX,30,W-30),y=(pilot.y??GROUND)-48;
-  cx.save();cx.fillStyle='#eacb8c';cx.font='10px '+FONT;cx.textAlign='center';cx.fillText('✚ DOWNED PILOT',x,y);cx.restore();
+  const screenX=pilot.x-G.camX;
+  const margin=TOUCH.active?208:95;
+  const x=clamp(screenX,margin,W-margin);
+  const direction=screenX<margin?'◀ Pilot':screenX>W-margin?'Pilot ▶':'Recover pilot';
+  flightTag(direction,x,(pilot.y??GROUND)-65,'#ffe2a1');
 }
 
 function startAcademy(){
@@ -165,7 +186,7 @@ function startCombatSchool(){
 }
 function combatHint(){
   return [
-    TOUCH.active?'1/4 · Open COMMAND and deploy Infantry from HQ':'1/4 · Reinforce: press 1 or click INFANTRY to deploy from HQ',
+    TOUCH.active?'1/4 · Open COMMAND and deploy Infantry from HQ':'1/4 · Reinforce: press 1 or use Command to deploy from HQ',
     '2/4 · Low fuel: land on the HQ pad and stay until fuel passes 60%',
     TOUCH.active?'3/4 · Climb. When MISSILE shows, tap FLARE':'3/4 · Climb. When MISSILE INBOUND shows, press C for flares',
     '4/4 · Balloon ahead: fly over it or shoot its cable, then pass it'
@@ -216,6 +237,10 @@ function heliCableHit(h,b){
 function drawWeather(){
   if(G.environment?.weather!=='rain')return;
   cx.save();cx.fillStyle='rgba(111,132,142,.13)';cx.fillRect(0,0,W,GROUND);
+  const flash=G.time%19;
+  if(flash>16&&flash<16.18&&SETTINGS.shake){
+    cx.fillStyle='rgba(217,237,255,.14)';cx.fillRect(0,0,W,H);
+  }
   const wind=windAt(G.time),count=TOUCH.active?65:160;
   cx.strokeStyle='rgba(197,215,215,.23)';cx.lineWidth=.8;cx.beginPath();
   for(let i=0;i<count;i++){
@@ -248,7 +273,7 @@ function nightLighting(){
   const mask=document.createElement('canvas');mask.width=W/2;mask.height=H/2;
   const c=mask.getContext('2d');c.scale(.5,.5);
   const ambient=c.createLinearGradient(0,0,0,H);
-  ambient.addColorStop(0,'rgba(5,12,30,.93)');ambient.addColorStop(.6,'rgba(8,18,36,.83)');ambient.addColorStop(1,'rgba(7,16,26,.73)');
+  ambient.addColorStop(0,'rgba(5,12,30,.08)');ambient.addColorStop(.6,'rgba(8,18,36,.16)');ambient.addColorStop(1,'rgba(7,16,26,.48)');
   const beam=document.createElement('canvas');beam.width=64;beam.height=128;
   const beamCtx=beam.getContext('2d'),pixels=beamCtx.createImageData(64,128);
   for(let y=0;y<128;y++)for(let x=0;x<64;x++){
@@ -275,7 +300,7 @@ function drawNight(){
   }
   for(const h of G.helis)if(!h.dead&&onScreen(h.x)){
     const x=h.x-G.camX+h.dir*29,y=h.y+8,dy=Math.max(7,GROUND-y),dx=h.dir*dy*.42;
-    cone(x,y,dx,dy,dy*.66);light(x+dx,GROUND,dy*.36+20,19,.74);
+    light(h.x-G.camX,h.y,96,44,.9);cone(x,y,dx,dy,dy*.66);light(x+dx,GROUND,dy*.36+20,19,.74);
   }
   for(const t of G.turrets)if(t.hp>0&&onScreen(t.x)){
     const angle=-1.57+Math.sin(G.time*.45+t.x)*.8;
@@ -299,19 +324,6 @@ function drawNight(){
     for(let i=-2;i<=2;i++)drawGlow('light','rgba(255,187,112,.32)',wx-G.camX+i*54,GROUND-94,9,13);
   }
   for(const p of G.parts)if(p.bounce&&onScreen(p.x))drawGlow('muzzle','',p.x-G.camX,p.y,p.s);
-  cx.restore();
-}
-function drawOperationsUI(){
-  if(TOUCH.active)return;cx.save();
-  if(G.state==='play'&&!G.paused){
-    if(!G.tutorial||G.tutorial.advanced){
-      for(const [i,group] of ['all','infantry','armor','support'].entries())experienceButton('group_'+group,group==='all'?'All [Tab]':group[0].toUpperCase()+group.slice(1),424+i*109,70,102,()=>selectGroup(group),G.group===group);
-    }
-    const nav=returnGuidance();
-    if(nav){cx.font='11px '+FONT;cx.textAlign='left';cx.fillStyle='rgba(10,23,29,.85)';cx.fillRect(15,137,370,23);cx.fillStyle=nav.warning?'#f3c38a':'#becbb8';cx.fillText(nav.label,24,152);}
-    if(G.radio){cx.font='10px '+FONT;cx.textAlign='center';cx.fillStyle='#d5caaa';cx.fillText(G.radio.text,W/2,113);}
-    if(canBailout())experienceButton('bailout','Bail out [J]',20,166,130,bailout);
-  }
   cx.restore();
 }
 initOperations(G);

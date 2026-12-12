@@ -2,7 +2,7 @@ const {readFileSync}=require('node:fs');
 const vm=require('node:vm');
 const assert=require('node:assert/strict');
 const {test}=require('node:test');
-const source=readFileSync('index.html','utf8').match(/<script>([\s\S]*?)<\/script>/)[1]+'\n'+readFileSync('experience.js','utf8')+'\n'+readFileSync('operations.js','utf8');
+const source=readFileSync('index.html','utf8').match(/<script>([\s\S]*?)<\/script>/)[1]+'\n'+readFileSync('experience.js','utf8')+'\n'+['operations.js','landscape.js','flight-deck.js'].map(file=>readFileSync(file,'utf8')).join('\n');
 function game(options={}){
  let stored=options.stored??null;
  const localStorage={getItem:()=>{if(options.blocked)throw Error("blocked");return stored;},setItem:(key,value)=>{if(options.blocked)throw Error("quota");stored=value;}};
@@ -216,7 +216,10 @@ test('new defenses, airborne passengers and engineer dock render together',()=>g
  G.state='play';G.camX=1000;const p=G.helis[0];p.x=1300;p.cargo=1;troopTransfer(p);
  const e=spawnUnit(1,'ENG');e.x=1300;e.work=1.5;
  Object.assign(G.turrets[0],{side:1,hp:50});render();
- assert.ok(G.buttons.some(b=>b.id==='buy_ENG'));
+ assert.ok(G.buttons.some(b=>b.id==='command'));
+ onKey('KeyR');render();assert.ok(G.paused&&G.command);
+ G.buttons.find(b=>b.id==='buy_ENG').onClick();assert.equal(G.stats.deployed.ENG,1);
+ onKey('Escape');assert.ok(!G.paused&&!G.command);
  startTutorial();assert.equal(G.turrets.length,0);
 `));
 test('neutralized bunker balloon stays disabled until infantry recapture',()=>game()(`
@@ -371,7 +374,7 @@ test('replay is bounded, optional, and cannot mutate the debrief or recorded sta
 test('rescue markers follow passengers home and stranded troops cannot capture bunkers',()=>game()(`
  startCampaign(1);assert.equal(objectiveLocation().label,'Recover troops');
  const p=G.helis[0];p.x=2330;p.y=GROUND-30;troopTransfer(p);
- assert.equal(objectiveLocation().x,PLAYER_X);assert.ok(missionText().includes('Return to HQ'));
+ assert.equal(objectiveLocation().x,HOME_PAD);assert.ok(missionText().includes('Return to HQ'));
  p.x=G.bunkers[0].x;troopTransfer(p);updateCapture(.1);assert.equal(G.bunkers[0].owner,-1);
 `));
 test('cosmetic remnants and impact particles remain bounded and distinct',()=>game()(`
@@ -526,14 +529,15 @@ test('particles, shadows and night lights do not build gradients every frame',()
  count=0;render();assert.ok(G.parts.length>300);assert.ok(count-quiet<=2,'extra gradients in a busy frame: '+(count-quiet));
 `));
 test('enemy, hit and wreck sprites are shaded from one base image instead of downloaded copies',()=>game()(`
- assert.equal(ASSET_NEED,9);
+ assert.equal(ASSET_NEED,10);
  const pixel=(side,effect)=>{const d=new Uint8ClampedArray([120,130,110,255,9,9,9,0]);shadePixels(d,side,effect);return d;};
  const friend=pixel(1,''),enemy=pixel(-1,''),hit=pixel(1,'hit'),wreck=pixel(1,'wreck');
  assert.ok(enemy[2]>enemy[0]&&enemy[0]<friend[0]);assert.equal(enemy[7],0);assert.deepEqual([...enemy.slice(4,7)],[9,9,9]);
  assert.ok(hit[1]>friend[1]+60);assert.ok(wreck[0]===wreck[1]&&wreck[1]===wreck[2]&&wreck[0]<60);
 `));
 test('sustained slow frames lower render quality and fast frames do not raise it mid-sortie',()=>game()(`
- const full=particleLimit();for(let i=0;i<300;i++)governQuality(.04);assert.ok(QUALITY.level>0);assert.ok(particleLimit()<full);
+ const full=particleLimit();for(let i=0;i<300;i++)governQuality(1/30);assert.equal(QUALITY.level,0);
+ for(let i=0;i<300;i++)governQuality(.04);assert.ok(QUALITY.level>0);assert.ok(particleLimit()<full);
  const level=QUALITY.level;for(let i=0;i<900;i++)governQuality(.016);assert.equal(QUALITY.level,level);
  newGame();assert.equal(QUALITY.level,0);
 `));
@@ -584,7 +588,7 @@ test('combat school teaches buying, refuelling, flaring a missile and passing a 
 `));
 test('lessons chain into the campaign and the menu points first-time and returning players differently',()=>{
  game()(`
-  assert.equal(primarySortie().id,'training');startTutorial();endGame(true,'done');assert.ok(sortieLabel().includes('Flight academy'));
+  assert.equal(primarySortie().id,'rescue');startTutorial();endGame(true,'done');assert.ok(sortieLabel().includes('Flight academy'));
   nextSortie();assert.equal(G.tutorial.advanced,true);assert.ok(!G.tutorial.combat);endGame(true,'done');
   nextSortie();assert.equal(G.tutorial.combat,true);endGame(true,'done');assert.equal(readSaved().lessons,3);
   nextSortie();assert.equal(G.campaign,0);assert.equal(readSaved().lastMode,'campaign');
@@ -641,4 +645,57 @@ test('a bullet crosses an infantry hitbox safely at 30, 60 and 120 Hz',()=>game(
    for(let i=0;i<hz/30;i++)advance(1/hz);
    assert.equal(inf.hp,UT.INF.hp-3);assert.equal(G.bullets.length,0);
  }
+`));
+
+test('First Light uses real flight controls and saves the rescue separately from the campaign',()=>game()(`
+ startFirstLight();
+ const p=G.helis[0];
+ function fly(key,until){
+   keys[key]=true;
+   for(let i=0;i<1200&&!until();i++)advance(STEP);
+   keys[key]=false;
+   assert.ok(until(),key+' at '+p.x+','+p.y);
+ }
+ for(const x of [PICKUP,HOME_PAD]){
+   fly('KeyW',()=>p.y<400);
+   fly(x===PICKUP?'KeyD':'KeyA',()=>Math.abs(p.x-x)<65);
+   fly('KeyS',()=>settled(p));
+   for(let i=0;i<240;i++)advance(STEP);
+   if(x===PICKUP){
+     assert.equal(p.cargo,2);onKey('KeyE');assert.equal(p.cargo,2);
+     assert.equal(objectiveLocation().x,HOME_PAD);
+   }
+ }
+ assert.equal(G.state,'win');assert.equal(G.stats.rescued,2);assert.equal(p.fuel,100);
+ assert.equal(readSaved().firstLight,true);assert.equal(readSaved().checkpoint,null);
+ nextSortie();assert.equal(G.campaign,0);
+`));
+test('a partial pickup keeps the remaining survivors marked and HQ navigation uses the pad',()=>game()(`
+ startCampaign(1);const p=G.helis[0];p.x=2330;p.y=GROUND-22;
+ autoBoardTroops(p,.36);assert.equal(p.cargo,1);assert.equal(objectiveLocation().label,'Recover troops');
+ p.x=HOME_PAD;p.service='hq';assert.equal(returnGuidance().distance,0);
+`));
+test('only qualifying passengers become garrison and a van cannot win a rescue',()=>game()(`
+ startCampaign(1);const b=G.bunkers[0];const survivors=G.units.splice(0);
+ for(let i=0;i<3;i++)spawnUnit(1,'INF').x=b.x;
+ survivors[0].x=b.x;G.units.push(...survivors);updateCapture(.01);
+ assert.equal(b.owner,1);assert.ok(survivors.every(u=>G.units.includes(u)));
+ spawnUnit(1,'VAN').x=ENEMY_X;update(STEP);assert.equal(G.state,'play');
+`));
+test('boarding guidance and readiness match the actual pickup envelope',()=>game()(`
+ startQuickBattle();const p=G.helis[0];p.x=700;p.y=GROUND-22;
+ const u=spawnUnit(1,'INF');u.x=800;
+ assert.equal(landingCue(p).ready,false);assert.match(landingCue(p).label,/right/);
+ u.x=690;assert.equal(landingCue(p).ready,true);autoBoardTroops(p,.35);assert.equal(p.cargo,1);
+ const van=spawnUnit(1,'VAN');assert.equal(objectiveLocation().x,van.x);
+`));
+
+test('Foothold troops wait for pickup until explicitly ordered and deployed troops can move',()=>game()(`
+ startCampaign(0);
+ const u=G.units[0];assert.equal(commandMovement(u).move,false);
+ selectGroup('armor');setOrder('hold');assert.equal(commandMovement(u).move,false);
+ selectGroup('infantry');setOrder('advance');assert.equal(commandMovement(u).move,true);
+ startCampaign(0);
+ const p=G.helis[0];p.y=GROUND-30;troopTransfer(p);p.x=900;troopTransfer(p);
+ assert.ok(G.units.every(u=>commandMovement(u).move));
 `));

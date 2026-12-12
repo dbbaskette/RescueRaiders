@@ -522,6 +522,32 @@ test('simulation advances in fixed steps so game speed does not depend on the di
  newGame();G.state='play';advance(.1);assert.ok(Math.abs(G.time-.1)<.01);
  G.paused=true;const held=G.time;advance(.1);assert.equal(G.time,held);
 `));
+test('a ground impact in rainy Bring Them Home preserves the canvas during play and replay',()=>game()(`
+ SETTINGS.weather='rain';startCampaign(1);TOUCH.active=true;
+ const p=G.helis[0];Object.assign(p,{x:1123,y:403});G.camX=600;
+ // The usual headless canvas skips cached effects. Enforce browser gradient rules here.
+ let gradients=0;
+ document.createElement=()=>({getContext:()=>({
+   createRadialGradient(...args){
+     assert.ok(args.every(Number.isFinite),'non-finite gradient: '+args.join(','));
+     gradients++;return {addColorStop(){}};
+   },fillRect(){}
+ })});
+ const stack=[];
+ cx.globalAlpha=1;cx.globalCompositeOperation='source-over';
+ cx.save=()=>stack.push([cx.globalAlpha,cx.globalCompositeOperation]);
+ cx.restore=()=>{[cx.globalAlpha,cx.globalCompositeOperation]=stack.pop();};
+ onKey('KeyB');onKeyUp('KeyB');
+ for(let i=0;i<240&&!G.decals.length;i++)updateProjectiles(STEP);
+ assert.equal(G.decals.length,1);assert.equal(p.hp,100);
+ const live=G.parts;recordReplay(.125);
+ for(const parts of [live,G.replayFrames[0].parts]){
+   G.parts=parts;drawParts();
+   assert.ok(gradients>0);
+   assert.ok(parts.filter(part=>part.puff!==undefined).every(part=>[0,1,2].includes(part.puff)));
+   assert.equal(stack.length,0);assert.equal(cx.globalAlpha,1);assert.equal(cx.globalCompositeOperation,'source-over');
+ }
+`));
 test('particles, shadows and night lights do not build gradients every frame',()=>game()(`
  G.state='play';G.environment.night=true;let count=0;const radial=cx.createRadialGradient;cx.createRadialGradient=(...a)=>{count++;return radial(...a);};
  render();const quiet=count;

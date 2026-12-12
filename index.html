@@ -177,16 +177,16 @@ const GLOW_STOPS={
   exhaust:[[0,'rgba(255,230,160,.95)'],[1,'rgba(255,110,30,0)']]
 };
 const GLOWS=new Map();
-function glowSprite(kind,color=''){
-  const key=kind+color;
+function glowSprite(kind,color='',variant=0){
+  const key=kind+color+':'+variant;
   if(GLOWS.has(key))return GLOWS.get(key);
   let sprite=null;
   if(typeof document.createElement==='function'){
     sprite=document.createElement('canvas');sprite.width=sprite.height=64;
-    const c=sprite.getContext('2d'),puff=kind==='puff',g=c.createRadialGradient(puff?27:32,puff?25.5:32,0,32,32,32);
-    if(kind.startsWith('smoke')){
+    const c=sprite.getContext('2d');
+    if(kind==='smoke'){
       // Overlapping soft lobes give each cached puff a different silhouette.
-      const seed=Number(kind.slice(-1))*13;
+      const seed=Number.isInteger(variant)?variant*13:0;
       for(let j=0;j<6;j++){
         const x=18+hash(seed+j)*28,y=17+hash(seed+19+j)*29;
         const lobe=c.createRadialGradient(x,y,0,x,y,17);
@@ -195,14 +195,15 @@ function glowSprite(kind,color=''){
       }
       GLOWS.set(key,sprite);return sprite;
     }
+    const puff=kind==='puff',g=c.createRadialGradient(puff?27:32,puff?25.5:32,0,32,32,32);
     const stops=puff?[[0,color],[.35,color],[1,'transparent']]:kind==='light'?[[0,color],[1,'rgba(120,160,175,0)']]:GLOW_STOPS[kind];
     for(const [at,stop] of stops)g.addColorStop(at,stop);
     c.fillStyle=g;c.fillRect(0,0,64,64);
   }
   GLOWS.set(key,sprite);return sprite;
 }
-function drawGlow(kind,color,x,y,rx,ry=rx){
-  const sprite=glowSprite(kind,color);
+function drawGlow(kind,color,x,y,rx,ry=rx,variant=0){
+  const sprite=glowSprite(kind,color,variant);
   if(sprite)cx.drawImage(sprite,x-rx,y-ry,rx*2,ry*2);
 }
 
@@ -945,7 +946,7 @@ function explode(x,y,r,dmg,side){
   }
   if(big&&y>GROUND-90){
     for(let i=0;i<10;i++)G.parts.push({x,y:GROUND-5,vx:rnd(-125,125),vy:rnd(-48,-12),
-      life:rnd(.45,1.3),s:rnd(5,13),grow:18,puff:true,c:'#ab926c',wind:1});
+      life:rnd(.45,1.3),s:rnd(5,13),grow:18,puff:i%3,c:'#ab926c',wind:1});
   }
   // shockwave
   G.parts.push({x,y,ring:true,r:8,vr:big?460:280,life:.34,c:'#ffd8a0'});
@@ -2088,7 +2089,7 @@ function drawParts(){
       const s=p.add?p.s*1.4:p.s;
       if(p.puff!==undefined){
         cx.save();cx.translate(x,p.y);cx.rotate(p.rot||0);
-        drawGlow('smoke'+p.puff,p.c,0,0,s*1.3,s);cx.restore();
+        drawGlow('smoke',p.c,0,0,s*1.3,s,p.puff);cx.restore();
       }else if(s>3)drawGlow('puff',p.c,x,p.y,s);
       else{cx.beginPath();cx.arc(x,p.y,s,0,7);cx.fill();}
     }

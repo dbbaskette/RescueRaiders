@@ -6,6 +6,12 @@
 
 New pilots start on the home pad in Green Valley. Lift off, fly right toward orange smoke, release to brake, then descend beside the survivors. Wait for both to board automatically, fly left and land on the lit pad. Each pickup takes 0.8 seconds. This introduction has assisted landings, unlimited fuel and no enemy deployments. Open Pause to switch modes or replay First Light from the menu.
 
+## Your aircraft
+
+First Light uses the orange and white rescue helicopter. Training and Foothold use the olive utility helicopter. Look for the orange star on the medevac aircraft in Bring Them Home, the charcoal airframe in Breakthrough and woodland camouflage in Quick Battle. All five share the same flight controls and handling.
+
+On desktop, hover over a sortie in the menu to preview its helicopter. Scorch marks accumulate as hull health drops below 75%, 50% and 25%. Repairs clear them in reverse order.
+
 ## Win the ground war
 
 In Quick Battle and the final campaign mission, escort one friendly Demo Van to enemy HQ. An enemy Van reaching your HQ or losing every helicopter ends the sortie. Capture and rescue missions have their own objectives.

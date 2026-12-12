@@ -116,31 +116,89 @@ function drawRescueSignals(){
   }
   cx.restore();
 }
-function drawRescueHeli(h,phase){
-  const img=sprImg('rescue');
-  if(!img)return;
-  const size=TOUCH.active?170:154;
-  const scale=size/154;
-  cx.save();
-  cx.translate(0,22);
+// Source strips in fleet.webp. Draw all aircraft from the same landing contact
+// point so the larger touch sprite still sits on the pad.
+const FLEET={
+  utility:{y:4,height:161},medevac:{y:160,height:162},
+  assault:{y:315,height:158},woodland:{y:471,height:156}
+};
+function sortieAircraft(){
+  if(G.firstLight)return 'rescue';
+  if(G.tutorial)return 'utility';
+  return MISSIONS[G.campaign]?.aircraft||'woodland';
+}
+function menuAircraft(){
+  const hovered=G.buttons.find(b=>!b.disabled&&insideRect(mouse.x,mouse.y,b))?.id;
+  if(hovered==='campaign')return MISSIONS[0].aircraft;
+  if(['training','academy','combat'].includes(hovered))return 'utility';
+  const id=['rescue','quick','resume'].includes(hovered)?hovered:primarySortie().id;
+  if(id==='rescue')return 'rescue';
+  if(id==='quick')return 'woodland';
+  if(id==='resume'||id==='campaign')return MISSIONS[PROGRESS.checkpoint??0].aircraft;
+  return 'utility';
+}
+function drawHullWear(h){
+  const health=h.hp/h.maxhp;
+  if(health>=.75)return;
+  // Fixed locations keep the scars stable in replays. Repairs clear each stage.
+  function scar(x,y,r){
+    cx.fillStyle='rgba(21,21,19,.72)';
+    cx.beginPath();cx.ellipse(x,y,r,r*.63,-.35,0,Math.PI*2);cx.fill();
+    cx.strokeStyle='#dfb97b';cx.lineWidth=.85;
+    cx.beginPath();cx.moveTo(x-r,y+1);cx.lineTo(x-1,y-1);cx.lineTo(x+1,y);cx.stroke();
+  }
+  scar(-8,8,3);
+  if(health<.5){scar(-32,10,4);scar(15,3,2);}
+  if(health<.25){
+    scar(-5,-3,6);scar(-18,7,3);
+    drawGlow('exhaust','',-5,-4,9+Math.sin(G.anim*24),6);
+  }
+}
+function drawPlayerAircraft(h,phase,aircraft){
+  const row=FLEET[aircraft],img=sprImg(row?'fleet':'rescue');
+  if(!img)return false; // drawHeli can still use the original helicopter.
+  const scale=TOUCH.active?170/154:1;
+  cx.save();cx.translate(0,22);
   cx.scale(scale,scale*(1-.055*(h.settle||0)));
   cx.translate(0,-22);
-  cx.drawImage(img,-77,-28,154,51);
-  const rpm=h.rotorSpeed??1;
+  if(row){
+    // In the packed atlas, wheels share scanlines with the next tail fin.
+    cx.save();cx.beginPath();
+    cx.rect(-77,-15,154,33);
+    cx.rect(-77,18,100,4);
+    cx.rect(45,-19,32,4);
+    cx.clip();
+    cx.drawImage(img,24,row.y,589,row.height,-77,-19,154,41);
+    cx.restore();
+  }else cx.drawImage(img,-77,-28,154,51);
+  drawHullWear(h);
+  const rpm=h.rotorSpeed??1,mast=row?-13:-27;
   cx.lineWidth=2;
-  for(let j=0;j<6;j++){
-    const a=phase-j*.24*rpm,dx=Math.cos(a)*76,dy=Math.sin(a)*4;
-    cx.strokeStyle='rgba(19,37,43,'+(.66-j*.11)+')';
-    cx.beginPath();cx.moveTo(-26-dx,-27-dy);cx.lineTo(-26+dx,-27+dy);cx.stroke();
+  cx.save();cx.strokeStyle=G.environment.night?'#bdd9e2':'#13252b';
+  for(let j=0;j<4;j++){
+    cx.globalAlpha=.62-j*.15;
+    const a=phase-j*.22*rpm;
+    cx.beginPath();
+    for(const blade of [a,a+Math.PI/2]){
+      const dx=Math.cos(blade)*76,dy=Math.sin(blade)*4;
+      cx.moveTo(-26-dx,mast-dy);cx.lineTo(-26+dx,mast+dy);
+    }
+    cx.stroke();
   }
-  cx.translate(67,-6);cx.rotate(-phase*1.85);
-  cx.strokeStyle='#253238';
+  cx.restore();
+  cx.save();cx.translate(row?71:67,row?-17:-6);cx.rotate(-phase*1.85);
+  cx.strokeStyle=G.environment.night?'#a1bdc6':'#253238';
   for(let j=0;j<3;j++){
     cx.rotate(Math.PI/3);cx.beginPath();cx.moveTo(-10,0);cx.lineTo(10,0);cx.stroke();
   }
   cx.restore();
-  drawGlow('light',h.hp<35?'#ff482b':'#6effdf',69,-23,6);
-  if(G.environment.night)drawGlow('light','#a2f0ff',-55,-5,17,10);
+  const lamp=h.hp<35?'#ff482b':'#6effdf',x=row?65:69,y=row?-7:-23;
+  drawGlow('light',lamp,x,y,6);
+  cx.fillStyle=lamp;cx.fillRect(x-1,y-1,2,2);
+  if(Math.sin(G.anim*5+h.seed)>.93)drawGlow('light','#fff',-26,mast+2,6);
+  if(G.environment.night)drawGlow('light','#a2f0ff',-59,row?4:-5,15,8);
+  cx.restore();
+  return true;
 }
 function drawBirds(){
   if(G.environment.night||QUALITY.level>0)return;

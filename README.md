@@ -21,6 +21,10 @@ A browser tribute to *Rescue Raiders* and *Armor Alley*, with combined-arms tact
 
 Your first flight starts on the pad. Use **WASD**, **arrows**, or the **left stick**. Lift off, fly right toward the orange smoke and release to brake. Descend beside the two survivors and wait for both to board. Fly left and set down on the illuminated home pad. Pause to reach the main menu at any time.
 
+## Mission aircraft
+
+Fly the olive utility helicopter in Foothold, pick up survivors in the orange-star medevac in Bring Them Home and escort the convoy in the charcoal helicopter in Breakthrough. Quick Battle uses woodland camouflage. Hover over a sortie on desktop to preview its aircraft. Flight handling stays consistent across the fleet.
+
 ## Command the convoy
 
 Open **Command** with **R** or the on-screen button to pause, buy reinforcements and issue group orders. Escort your Demo Van to enemy HQ while protecting your own base. Airlift infantry to capture bunkers, insert engineers to rebuild turrets, and keep armor and anti-aircraft support moving together. Your helicopter can turn a battle—but it needs fuel, ammunition, and somewhere safe to land.

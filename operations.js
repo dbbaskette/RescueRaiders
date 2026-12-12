@@ -316,9 +316,10 @@ function drawNight(){
   }
   c.globalAlpha=1;cx.drawImage(mask,-1,-1,W+2,H+2);
   cx.save();cx.globalCompositeOperation='lighter';
-  for(const h of G.helis)if(!h.dead&&onScreen(h.x)){
+  // The player's navigation lamp is attached to the selected aircraft.
+  for(const h of G.helis)if(h.side<0&&!h.dead&&onScreen(h.x)){
     cx.save();cx.translate(h.x-G.camX,h.y+(h.settle||0)*2);cx.rotate(h.pitch||0);
-    drawGlow('light',h.side===1?'#56cf99':'#fd7354',-h.dir*42,3,6);cx.restore();
+    drawGlow('light','#fd7354',-h.dir*42,3,6);cx.restore();
   }
   for(const wx of [PLAYER_X,ENEMY_X])if(onScreen(wx)){
     for(let i=-2;i<=2;i++)drawGlow('light','rgba(255,187,112,.32)',wx-G.camX+i*54,GROUND-94,9,13);

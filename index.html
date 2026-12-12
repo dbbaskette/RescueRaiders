@@ -85,6 +85,7 @@ let ASSETS_OK=false,ASSET_FAIL=[],ASSET_GOT=0,ASSET_NEED=0;
   };
   for(const n in SPR_CFG)SPR[n]={img:load(n,n+'.webp')};
   SPR.rescue={img:load('rescue','rescue.webp')};
+  SPR.fleet={img:load('fleet','fleet.webp')};
   SPR.backdrop=load('backdrop','landscapes.webp');
 })();
 function sprImg(name){
@@ -1574,7 +1575,7 @@ function render(){
   for(const u of G.units)drawUnit(u);
   if(G.state==='menu'){
     cx.save();cx.translate(910,340+Math.sin(G.anim*1.6)*8);cx.scale(-2.4,2.4);
-    drawRescueHeli(G.helis[0],G.anim*32);
+    drawPlayerAircraft(G.helis[0],G.anim*32,menuAircraft());
     cx.restore();
   }else for(const h of G.helis)if(!h.dead)drawHeli(h);
   drawProjectiles();
@@ -1950,10 +1951,8 @@ function drawHeli(h){
   const tilt=h.pitch||0,phase=h.rotorPhase||0;
   cx.save();cx.translate(x,h.y+(h.settle||0)*2);cx.rotate(tilt);
   if(h.dir===1)cx.scale(-1,1);
-  if(h.side===1&&sprImg('rescue')){
-    if(h.y<GROUND-25)cx.translate(0,Math.sin(G.anim*27)*.48);
-    drawRescueHeli(h,phase);
-  }else{
+  if(h.side===1&&h.y<GROUND-25)cx.translate(0,Math.sin(G.anim*27)*.48);
+  if(h.side!==1||!drawPlayerAircraft(h,phase,sortieAircraft())){
     drawSprite('heli',h.side,0,0,130,false,0,false);
     // Local anchors match the 260 x 85 master, drawn at half size.
     const mast=-10;

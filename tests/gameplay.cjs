@@ -528,8 +528,43 @@ test('particles, shadows and night lights do not build gradients every frame',()
  for(let i=0;i<12;i++)spawnUnit(1,'TANK').x=200+i*70;for(let i=0;i<20;i++)explode(300+i*20,GROUND-60,78,0,1);
  count=0;render();assert.ok(G.parts.length>300);assert.ok(count-quiet<=2,'extra gradients in a busy frame: '+(count-quiet));
 `));
+test('mission aircraft follow the sortie, checkpoint, training and menu preview',()=>game()(`
+ startFirstLight();assert.equal(sortieAircraft(),'rescue');
+ for(const [i,aircraft] of ['utility','medevac','assault'].entries()){
+   startCampaign(i);assert.equal(sortieAircraft(),aircraft);
+   quitToMenu();assert.equal(menuAircraft(),aircraft);
+   resumeCampaign();assert.equal(sortieAircraft(),aircraft);
+ }
+ quitToMenu();drawMenu();
+ for(const [id,type] of [['campaign','utility'],['quick','woodland'],['rescue','rescue'],['start_btn','assault']]){
+   const b=G.buttons.find(b=>b.id===id);mouse.x=b.x+2;mouse.y=b.y+2;
+   assert.equal(menuAircraft(),type);
+ }
+ startQuickBattle();assert.equal(sortieAircraft(),'woodland');
+ for(const lesson of [startTutorial,startAcademy,startCombatSchool]){
+   lesson();assert.equal(sortieAircraft(),'utility');
+ }
+`));
+test('only the player uses the fleet atlas and hull wear follows repairs without changing flight state',()=>game()(`
+ const atlas=SPR.fleet.img,draws=[];
+ Object.assign(atlas,{complete:true,naturalWidth:627});
+ cx.drawImage=(img,...args)=>{if(img===atlas)draws.push(args);};
+ let scars=0;cx.ellipse=()=>scars++;
+ for(const [index,row] of [[0,4],[1,160],[2,315]]){
+   startCampaign(index);
+   const [p,enemy]=G.helis;enemy.x=p.x;
+   const before=JSON.stringify(p);
+   drawHeli(p);assert.equal(JSON.stringify(p),before);
+   assert.equal(draws.pop()[1],row);
+   drawHeli(enemy);assert.equal(draws.length,0);
+   for(const [hp,count] of [[70,1],[45,3],[20,5],[100,0]]){
+     scars=0;p.hp=hp;drawHullWear(p);assert.equal(scars,count);
+   }
+ }
+ atlas.complete=false;assert.equal(drawPlayerAircraft(G.helis[0],0,sortieAircraft()),false);
+`));
 test('enemy, hit and wreck sprites are shaded from one base image instead of downloaded copies',()=>game()(`
- assert.equal(ASSET_NEED,10);
+ assert.equal(ASSET_NEED,11);
  const pixel=(side,effect)=>{const d=new Uint8ClampedArray([120,130,110,255,9,9,9,0]);shadePixels(d,side,effect);return d;};
  const friend=pixel(1,''),enemy=pixel(-1,''),hit=pixel(1,'hit'),wreck=pixel(1,'wreck');
  assert.ok(enemy[2]>enemy[0]&&enemy[0]<friend[0]);assert.equal(enemy[7],0);assert.deepEqual([...enemy.slice(4,7)],[9,9,9]);

@@ -1,9 +1,9 @@
 'use strict';
 // Shared mission, transport, command and presentation behavior for both interfaces.
 const MISSIONS=[
-  {name:'Foothold',brief:'Capture the marked bunker.',kind:'capture',par:150,bunkers:[1500,3300],turrets:[1100,2700]},
-  {name:'Bring them home',brief:'Recover four stranded troops and return them to HQ.',kind:'rescue',par:240,bunkers:[1300,3600,6000],turrets:[1750,3100,5200]},
-  {name:'Breakthrough',brief:'Escort your Van to enemy HQ.',kind:'escort',par:720,bunkers:[1900,3700,5500,7200],turrets:[1400,2900,4600,6300,7800]}
+  {name:'Foothold',aircraft:'utility',brief:'Capture the marked bunker.',kind:'capture',par:150,bunkers:[1500,3300],turrets:[1100,2700]},
+  {name:'Bring them home',aircraft:'medevac',brief:'Recover four stranded troops and return them to HQ.',kind:'rescue',par:240,bunkers:[1300,3600,6000],turrets:[1750,3100,5200]},
+  {name:'Breakthrough',aircraft:'assault',brief:'Escort your Van to enemy HQ.',kind:'escort',par:720,bunkers:[1900,3700,5500,7200],turrets:[1400,2900,4600,6300,7800]}
 ];
 SETTINGS.shake=1;
 // Three stars need a win with no helicopter lost inside the par; an escorted convoy needs about five minutes to cross the map.

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Run python3 assets/process.py with Pillow to rebuild unit sprites and icons.
-The painted landscape atlas and rescue helicopter are independent WebP assets.
+The landscape and fleet atlases and rescue helicopter are independent WebP assets.
 Team paint, hit flashes and wreck shading use the shared unit sprites.
 """
 from PIL import Image, ImageDraw

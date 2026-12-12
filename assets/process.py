@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Run python3 assets/process.py with Pillow to rebuild sprites, backdrop and icons.
-src_ files are authoring masters. The runtime downloads the eight WebP sprites
-and backdrop.jpg. Team paint, hit flashes and wreck shading use these same sprites.
+"""Run python3 assets/process.py with Pillow to rebuild unit sprites and icons.
+The painted landscape atlas and rescue helicopter are independent WebP assets.
+Team paint, hit flashes and wreck shading use the shared unit sprites.
 """
 from PIL import Image, ImageDraw
 import os
@@ -66,11 +66,6 @@ def sprites():
         im.save(f'{name}.webp', quality=89, method=6)
         print(f'{name}.webp {im.size}')
 
-    # backdrop: downscale + slight darken for mood
-    bd = Image.open('src_backdrop.png').convert('RGB')
-    bd = bd.resize((2048, round(bd.height * 2048 / bd.width)), Image.LANCZOS)
-    bd.save('backdrop.jpg', quality=82)
-    print('backdrop.jpg', bd.size)
 
 
 def icons():

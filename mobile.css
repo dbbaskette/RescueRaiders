@@ -80,7 +80,7 @@ body.touch-mode #mobile-ui { display:block; position:fixed; inset:0; z-index:5; 
 #mobile-ui .modal { align-items:safe center }
 #mobile-ui .panel { max-height:calc(100dvh - max(14px,env(safe-area-inset-top)) - max(14px,env(safe-area-inset-bottom))); overflow:auto; overscroll-behavior:contain }
 
-#mobile-ui .panel-actions { position:sticky; bottom:-1px; padding-top:8px; background:#11232b }
+
 
 #mobile-ui #m-navigation { font-size:10px; line-height:1.35; color:#b9caba; margin-top:5px }
 #mobile-ui #m-navigation.urgent { color:#ffcd91 }
@@ -89,3 +89,30 @@ body.touch-mode #mobile-ui { display:block; position:fixed; inset:0; z-index:5; 
 /* Menus scroll with a finger even when the swipe starts on a button.
    Flight controls retain exclusive pointer ownership and touch-action:none. */
 #mobile-ui .modal, #mobile-ui .modal .panel, #mobile-ui .modal button { touch-action:pan-y }
+
+#mobile-ui .panel { display:flex; flex-direction:column; overflow:hidden; background:#0d252c; padding:16px }
+#mobile-ui .panel-body { min-height:0; overflow-y:auto; touch-action:pan-y; overscroll-behavior:contain; padding:2px 5px 10px }
+#mobile-ui .panel-actions { flex-shrink:0; border-top:1px solid #36504f; padding-top:10px; gap:6px }
+#mobile-ui .panel-actions button { flex:1; padding:6px; min-width:64px }
+#mobile-ui .primary { background:#ffc16b; color:#12222b; border-color:#ffd296 }
+#mobile-ui #m-training { bottom:max(3px,env(safe-area-inset-bottom)); padding:5px; background:#0a2229ed; color:#ffe0a2; font-size:12px }
+#mobile-ui #touch-cargo { bottom:max(40px,calc(env(safe-area-inset-bottom) + 36px)) }
+#mobile-ui.first-light .topbar { justify-content:flex-end }
+#mobile-ui #m-rescue { position:absolute; top:max(8px,env(safe-area-inset-top)); left:max(12px,env(safe-area-inset-left)); background:#0b242cf0; color:#ffdc93; padding:12px 16px; border-radius:9px; font-size:14px }
+#mobile-ui.first-light #m-training { bottom:max(8px,env(safe-area-inset-bottom)); font-size:14px; padding:8px; border-radius:9px }
+#mobile-ui #flight-stick { width:clamp(88px,28dvh,116px); height:clamp(88px,28dvh,116px); left:max(10px,env(safe-area-inset-left)); bottom:max(8px,env(safe-area-inset-bottom)) }
+#mobile-ui .notice { white-space:normal; overflow:visible }
+#mobile-ui .weapons { bottom:max(6px,env(safe-area-inset-bottom)) }
+@media(max-width:660px){
+ #mobile-ui .top-actions button { min-width:44px; padding:5px; font-size:10px }
+ #mobile-ui .status { width:145px }
+ #mobile-ui .radar-stack { width:115px }
+ #mobile-ui .weapons { grid-template-columns:56px 62px; gap:4px }
+ #mobile-ui #m-training { width:calc(100% - 270px); font-size:11px }
+ #mobile-ui .panel-actions button { font-size:11px }
+}
+
+#mobile-ui #m-command-map { display:block; width:100%; height:55px; margin:0 auto; border-radius:6px; background:#08151a; box-shadow:none }
+#mobile-ui .panel-body:has(#m-command-map:not([hidden])) .eyebrow { display:none }
+#mobile-ui .panel-body:has(#m-command-map:not([hidden])) h1 { font-size:20px; margin:0 0 4px }
+#mobile-ui .panel-body:has(#m-command-map:not([hidden])) .description { margin-bottom:6px }

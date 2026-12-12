@@ -8,7 +8,7 @@ const MISSIONS=[
 SETTINGS.shake=1;
 // Three stars need a win with no helicopter lost inside the par; an escorted convoy needs about five minutes to cross the map.
 const QUICK_PAR=720;
-function sortiePar(){return G.tutorial?null:G.campaign===null?QUICK_PAR:MISSIONS[G.campaign].par;}
+function sortiePar(){return G.firstLight||G.tutorial?null:G.campaign===null?QUICK_PAR:MISSIONS[G.campaign].par;}
 function sortieRating(){
   if(G.state!=='win')return {stars:1,rank:'HONORABLE SERVICE SPECIALIST'};
   const par=sortiePar();
@@ -30,11 +30,22 @@ function startCampaign(index=0){
   if(index===0){G.bunkers[0].owner=0;G.bunkers[0].side=0;G.bunkers[0].hp=0;G.bunkers[0].garrison=0;G.bunkers[0].balloonDead=true;G.bunkers[0].cableBroken=true;}
   for(let i=0;i<4;i++){
     const u=spawnUnit(1,'INF');u.x=index===1?2300+i*22:250+i*24;
+    if(index===0)u.awaitingPickup=true;
     if(index===1)u.rescue=true;
   }
+  if(index===2)Object.assign(spawnUnit(1,'INF'),{x:950,pilot:true});
+  radio(['Pick up three infantry at HQ. Fly them to the empty bunker.',
+    'Four survivors are waiting by the river. Watch the cable.',
+    'Escort the Van east. A stranded pilot is near Pine Ridge.'][index]);
 }
 // Enter and the large debrief button always mean "the next sensible sortie": lessons chain into the campaign.
 function nextSortie(){
+  if(G.firstLight&&G.state!=='menu'){
+    if(G.state!=='win')startFirstLight();
+    else if(PROGRESS.checkpoint!==null)resumeCampaign();
+    else startCampaign();
+    return;
+  }
   if(G.state==='menu'){primarySortie().start();return;}
   if(G.tutorial){
     const next=LESSONS[lessonIndex()+1];
@@ -47,46 +58,114 @@ function nextSortie(){
   }else startQuickBattle();
 }
 function sortieLabel(){
+  if(G.firstLight)return G.state!=='win'?'Retry rescue':PROGRESS.checkpoint!==null?'Resume campaign':'Start campaign';
   if(G.tutorial){const next=LESSONS[lessonIndex()+1];return G.state!=='win'?'Retry lesson':next?'Next lesson: '+next.name:'Start campaign';}
   return G.campaign===null?'Fly again':G.state!=='win'?'Retry mission':G.campaign===2?'Campaign complete · Menu':'Next mission';
 }
+const HOME_PAD=PLAYER_X+137;
+const PICKUP=1090;
+function startFirstLight(){
+  newGame();
+  G.firstLight=true;
+  G.state='play';
+  G.environment={night:false,weather:'clear'};
+  G.bunkers=[];
+  G.turrets=[];
+  Object.assign(G.helis[0],{x:HOME_PAD,y:GROUND-22,rotorSpeed:.35});
+  Object.assign(G.helis[1],{dead:true,respawn:Infinity});
+  for(const x of [PICKUP-24,PICKUP+24])Object.assign(spawnUnit(1,'INF'),{x,rescue:true});
+  radio('Two survivors east of base. Bring them home.');
+}
+function escortMission(){return !G.firstLight&&!G.tutorial&&(G.campaign===null||G.campaign===2);}
+function vanStatus(){
+  const van=G.units.find(u=>u.side===1&&u.type==='VAN');
+  if(!van)return {x:HOME_PAD,label:G.stats.deployed.VAN?'Replace lost Van':'Deploy a Van',detail:'Command · $'+UT.VAN.cost};
+  const order=orderFor(van);
+  let label='Advancing';
+  if(van.flash>0||G.time<van.underFireUntil)label='Under fire';
+  else if(order.mode==='hold')label='Holding';
+  else if(order.mode==='rally')label='Rallying';
+  else if(vanDash(van))label='Final run';
+  else if(!van.moving)label=G.formation&&!convoyLeaders()[1].tank&&!convoyLeaders()[1].escort?'Needs escort':'In formation';
+  return {x:van.x,label:'Van · '+label,detail:Math.ceil(ENEMY_X-70-van.x)+' m to HQ'};
+}
+function rescueTarget(){
+  const p=G.helis[0],waiting=G.units.filter(u=>u.rescue).concat(G.paratroopers.filter(u=>u.rescue));
+  const aboard=cargoManifest(p).filter(c=>c.rescue).length;
+  const nearest=waiting.sort((a,b)=>Math.abs(a.x-p.x)-Math.abs(b.x-p.x))[0];
+  const home=p.cargo===4||!nearest||(aboard&&Math.abs(nearest.x-p.x)>240&&!G.firstLight);
+  if(home)return {x:HOME_PAD,label:'Return to HQ',home:true,aboard};
+  return {x:G.firstLight?PICKUP:nearest.x,label:'Recover troops',aboard};
+}
+function rescueHint(){
+  const p=G.helis[0],target=rescueTarget(),dx=target.x-p.x;
+  const stick=TOUCH.active||PAD.active;
+  const lift=stick?'Push stick up':'W / ↑';
+  if(p.boardingTimer>0)return 'Stay still · Boarding '+(G.stats.rescued+p.cargo+1)+' of 2';
+  if(Math.abs(dx)<85){
+    if(Math.abs(p.vx)>45)return 'Release to brake';
+    return (stick?'Stick down':'S / ↓')+(target.home?' · Land on the lit pad':' · Land beside the smoke');
+  }
+  if(p.y>=GROUND-30)return lift+' · Lift off';
+  const direction=dx>0?(stick?'Fly right':'D / →'):(stick?'Fly left':'A / ←');
+  return direction+(target.home?' · Return to base':' · Follow the orange smoke');
+}
 function missionText(){
-  if(G.tutorial)return G.tutorial.combat?'Combat school · Reinforce, refuel, flares and cables':G.tutorial.advanced?'Flight academy · Advanced operations':'Training sortie · Flight basics';
-  if(G.campaign===null)return 'Quick battle · Escort your Van to enemy HQ';
-  const m=MISSIONS[G.campaign],aboard=cargoManifest(G.helis[0]).filter(c=>c.rescue).length;
-  return `${G.campaign+1}/3 ${m.name} · ${m.kind==='rescue'?(aboard?aboard+' aboard · Return to HQ':G.stats.rescued+'/4 home · Recover marked troops'):m.brief}`;
+  if(G.firstLight)return rescueHint();
+  if(G.tutorial)return tutorialHint();
+  if(escortMission()){
+    const van=vanStatus();
+    return van.label+'  ·  '+van.detail;
+  }
+  if(G.campaign===1){
+    const target=rescueTarget();
+    return G.stats.rescued+'/4 home · '+target.aboard+' aboard · '+target.label;
+  }
+  const p=G.helis[0],key=TOUCH.active?'Cargo':PAD.active?'RB':'E';
+  if(p.cargo>=3)return Math.abs(p.x-G.bunkers[0].x)<80?key+' · Unload low at the bunker':'Foothold · Fly to the marked bunker';
+  const team=G.units.filter(u=>u.type==='INF'&&u.side===1);
+  if(team.length+p.cargo<3)return 'Order infantry from Command';
+  return team.some(u=>u.awaitingPickup)?'Foothold · Hover low at HQ · '+key+' to board':'Foothold · Pick up infantry or escort them to the bunker';
+
 }
 function objectiveLocation(){
-  if(G.campaign===null)return null;
-  if(G.campaign===0)return {x:G.bunkers[0].x,label:'Capture'};
-  if(G.campaign===2)return {x:ENEMY_X,label:'Escort Van'};
-  if(cargoManifest(G.helis[0]).some(c=>c.rescue))return {x:PLAYER_X,label:'Return to HQ'};
-  const unit=G.units.find(u=>u.rescue)||G.paratroopers.find(u=>u.rescue);
-  return unit?{x:unit.x,label:'Recover troops'}:null;
+  if(G.firstLight||G.campaign===1)return rescueTarget();
+  if(G.campaign===0){
+    const infantry=G.units.find(u=>u.awaitingPickup);
+    if(G.helis[0].cargo<3&&infantry)return {x:infantry.x,label:'Board infantry'};
+    return {x:G.bunkers[0].x,label:'Capture'};
+  }
+  return escortMission()?vanStatus():null;
 }
 function drawMissionMarker(){
   const objective=objectiveLocation();if(!objective||G.state!=='play'||G.replayView)return;
-  const actual=objective.x-G.camX,x=clamp(actual,36,W-36),y=GROUND-105;
-  cx.save();cx.strokeStyle='#d6c690';cx.fillStyle='#d6c690';cx.lineWidth=1;
-  cx.beginPath();cx.moveTo(x-5,y);cx.lineTo(x,y+5);cx.lineTo(x+5,y);cx.stroke();
-  cx.font='10px '+FONT;cx.textAlign=actual<36?'left':actual>W-36?'right':'center';
-  cx.fillText(objective.label+(actual<0?' ◀':actual>W?' ▶':''),x,y-7);cx.restore();
+  const actual=objective.x-G.camX,margin=TOUCH.active?220:112,x=clamp(actual,margin,W-margin);
+  if(Math.abs(G.helis[0].x-objective.x)<120&&G.helis[0].y>GROUND-195)return;
+  const label=G.firstLight?(objective.home?'Home pad':'Pick up '+(2-G.stats.rescued-objective.aboard)):objective.label;
+  flightTag((actual<margin?'◀ ':'')+label+(actual>W-margin?' ▶':''),x,GROUND-136,'#ffdf97');
+  if(x!==actual)return;
+  cx.fillStyle='#ffcc6b';cx.beginPath();cx.moveTo(x-7,GROUND-112);cx.lineTo(x,GROUND-103);cx.lineTo(x+7,GROUND-112);cx.fill();
 }
 function downedParatrooper(u){
   G.casualties.push({x:u.x,y:u.y,vy:40,side:u.side,life:9});if(G.casualties.length>30)G.casualties.shift();
 }
 function updateMission(){
-  if(G.campaign===null||G.state!=='play')return;
+  if((G.campaign===null&&!G.firstLight)||G.state!=='play')return;
   const m=MISSIONS[G.campaign],p=G.helis[0];
-  if(m.kind==='capture'&&G.bunkers[0].owner===1){endGame(true,'FORWARD BASE SECURED');return;}
-  if(m.kind==='rescue'){
-    if(!p.dead&&p.service==='hq'){
+  if(m?.kind==='capture'&&G.bunkers[0].owner===1){endGame(true,'FORWARD BASE SECURED');return;}
+  if(G.firstLight||m.kind==='rescue'){
+    const required=G.firstLight?2:4;
+    if(!p.dead&&p.service==='hq'&&(!G.firstLight||(settled(p)&&Math.abs(p.x-HOME_PAD)<85))){
       const passengers=cargoManifest(p),delivered=passengers.filter(c=>c.rescue).length;
       if(delivered){G.stats.rescued+=delivered;p.cargoUnits=passengers.filter(c=>!c.rescue);p.cargo=p.cargoUnits.length;G.selectedCargo=0;}
     }
-    if(G.stats.rescued>=4){endGame(true,'ALL FOUR TROOPS RETURNED TO HQ');return;}
+    if(G.stats.rescued>=required){
+      if(G.firstLight){PROGRESS.firstLight=true;saveProgress();}
+      endGame(true,G.firstLight?'Both survivors are home':'All four survivors are home');
+      return;
+    }
     const available=G.units.filter(u=>u.rescue).length+G.paratroopers.filter(u=>u.rescue).length+(!p.dead?cargoManifest(p).filter(c=>c.rescue).length:0);
-    if(available+G.stats.rescued<4)endGame(false,'RESCUE TEAM LOST · RETRY THE SORTIE');
+    if(available+G.stats.rescued<required)endGame(false,'RESCUE TEAM LOST · RETRY THE SORTIE');
   }
 }
 function cargoManifest(p){
@@ -97,12 +176,15 @@ function cycleCargo(){selectCargo((G.selectedCargo+1)%Math.max(1,G.helis[0].carg
 function setOrder(mode){
   if(!['advance','hold','rally'].includes(mode)||G.tutorial&&!G.tutorial.advanced)return;
   const order={mode,x:clamp(G.helis[0].x,80,WORLD-80)};
+  if(G.group==='all'||G.group==='infantry'){
+    for(const u of G.units)if(u.awaitingPickup)u.awaitingPickup=false;
+  }
   if(G.group==='all'){G.orders=order;for(const group in G.groupOrders)G.groupOrders[group]={...order};}
   else G.groupOrders[G.group]=order;
   if(G.tutorial?.advanced&&G.group==='armor'){if(mode==='hold')G.academyEvents.armorHold=true;if(mode==='rally'&&G.academyEvents.armorHold)G.academyEvents.armorRally=true;}
 }
 function commandMovement(u,leads){
-  if(u.rescue||u.pilot)return {move:false,dir:u.side};
+  if(u.rescue||u.pilot||u.awaitingPickup)return {move:false,dir:u.side};
   if(G.tutorial&&!G.tutorial.advanced)return {move:true,dir:u.side};
   if(u.side!==1)return enemyMovement(u,leads);
   const order=orderFor(u);
@@ -113,29 +195,52 @@ function commandMovement(u,leads){
 function landingCue(p){
   if(p.dead||p.y<GROUND-160)return null;
   const hazard=G.units.some(u=>u.side!==p.side&&Math.abs(u.x-p.x)<180)||G.turrets.some(t=>t.hp>0&&t.side!==p.side&&Math.abs(t.x-p.x)<180)||G.bunkers.some(t=>t.garrison>0&&t.hp>0&&t.side!==p.side&&Math.abs(t.x-p.x)<180);
-  const speed=Math.abs(p.vx)>35||p.vy>85;
-  const nearby=G.units.filter(u=>['INF','ENG'].includes(u.type)&&u.side===p.side&&Math.abs(u.x-p.x)<115).length;
-  return {safe:!hazard&&!speed,nearby,seats:4-p.cargo,progress:clamp((p.boardingTimer||0)/.35,0,1),
-    label:hazard?'Contested landing':speed?'Slow descent':p.boardingInhibit?'Troops deployed':p.rearming?'Servicing':nearby&&p.cargo<4?'Boarding area':p.cargo===4?'Cargo full':'Clear landing'};
+  const nearby=G.units.filter(u=>passengerNearby(p,u));
+  const aligned=nearby.some(u=>inPickupZone(p,u));
+  const ready=boardingReady(p)&&aligned;
+  const fast=Math.abs(p.vx)>=18||p.vy>85;
+  let label='Clear landing';
+  if(hazard)label='Contested landing';
+  else if(p.boardingInhibit)label='Lift off to board again';
+  else if(p.cargo===4)label='Cargo full';
+  else if(ready)label='Boarding';
+  else if(fast)label=Math.abs(p.vx)>=18?'Brake':'Slow descent';
+  else if(nearby.length&&!aligned)label=nearby[0].x>p.x?'Move right →':'← Move left';
+  else if(aligned)label='Descend to board';
+  else if(p.rearming)label='Servicing';
+  return {safe:!hazard&&!fast,nearby:nearby.length,seats:4-p.cargo,ready,
+    progress:clamp((p.boardingTimer||0)/boardingInterval(),0,1),label};
 }
 function drawLandingCue(){
   if(G.state!=='play'||G.replayView)return;
-  const p=G.helis[0],cue=landingCue(p);if(!cue)return;const x=p.x-G.camX;
-  cx.save();cx.strokeStyle=cue.safe?'#aecbab':'#e6ae72';cx.fillStyle=cue.safe?'rgba(150,195,154,.12)':'rgba(220,153,100,.12)';cx.lineWidth=1;
-  cx.beginPath();cx.ellipse(x,GROUND-2,46,7,0,0,7);cx.fill();cx.stroke();
-  cx.fillStyle=cue.safe?'#c4d8bc':'#ecc195';cx.font='10px '+FONT;cx.textAlign='center';
-  cx.fillText(cue.label+(cue.nearby?` · ${cue.nearby} troops · ${cue.seats} seats`:''),x,GROUND-65);
-  if(cue.progress){cx.fillStyle='#263d35';cx.fillRect(x-24,GROUND-14,48,3);cx.fillStyle='#b4dab4';cx.fillRect(x-24,GROUND-14,48*cue.progress,3);}cx.restore();
+  const p=G.helis[0],cue=landingCue(p);
+  if(!cue)return;
+  const x=p.x-G.camX;
+  cx.save();
+  cx.strokeStyle=cue.safe?'#a5ffdb':'#ffd37e';
+  cx.lineWidth=2;
+  cx.beginPath();cx.ellipse(x,GROUND-2,55,7,0,0,7);cx.stroke();
+  if(!G.firstLight&&(!p.rearming||cue.nearby)){
+    flightTag(cue.label, x, Math.min(p.y-68,GROUND-95),cue.safe?'#c2ffe2':'#ffdb92');
+  }
+  if(cue.progress){
+    cx.fillStyle='#172e34';cx.fillRect(x-36,GROUND+8,72,6);
+    cx.fillStyle='#85ffc3';cx.fillRect(x-36,GROUND+8,72*cue.progress,6);
+  }
+  cx.restore();
 }
 function landingImpact(h,speed){
   const damage=clamp((speed-95)*.3,0,60);h.settle=Math.min(1,speed/130);
+  if(speed>20)noise(.16,380,.09,h.x);
   if(speed>20)emitGroundWash(h.x,clamp(speed/120,.2,1));
   if(damage>0){if(h.side===1)G.stats.hardLandings++;hurtHeli(h,damage,{x:h.x,y:GROUND,cause:'Hard landing'});}
 }
 function updateCamera(p,dt){
-  const desired=clamp(p.vx*1.15,-165,165);
+  const desired=clamp(p.vx*1.15,-165,165)*clamp((GROUND-p.y)/145,.22,1);
   G.cameraLead+=(desired-G.cameraLead)*(1-Math.exp(-2*dt));
-  G.camX+=((p.x-W/2+G.cameraLead)-G.camX)*(1-Math.exp(-3.2*dt));G.camX=clamp(G.camX,0,WORLD-W);
+  const delta=p.x-W/2+G.cameraLead-G.camX;
+  if(Math.abs(delta)>3)G.camX+=delta*(1-Math.exp(-3.2*dt));
+  G.camX=clamp(G.camX,0,WORLD-W);
 }
 function cycleShake(){SETTINGS.shake=SETTINGS.shake===1?.35:SETTINGS.shake===.35?0:1;saveProgress();}
 function shakeLabel(){return SETTINGS.shake===1?'Full':SETTINGS.shake===0?'Off':'Reduced';}
@@ -188,7 +293,7 @@ function drawTracks(u,x){
 // Snapshots contain only scalar rendering inputs. Live target and cargo object graphs stay in the simulation.
 const REPLAY_FIELDS={
   helis:'side x y dir hp maxhp dead fuel reserve pitch settle rotorSpeed rotorPhase seed cdGun cargo rearming service mis cdMis',
-  units:'side type x hp maxhp moving phase landing work fireFlash flash aimDir moveDir',
+  units:'side type rescue pilot x hp maxhp moving phase landing work fireFlash flash aimDir moveDir',
   bunkers:'x y type hp owner side cd garrison balloonDead cableBroken balloonRespawn capPulse',
   turrets:'x y type hp maxhp side aim cd',paratroopers:'x y vx phase chuteAge side',canopies:'x side life',
   wrecks:'type x side life',decals:'x y r life',parts:'x y vx vy c s add streak ring life r bounce puff rot',
@@ -269,7 +374,7 @@ function renderReplay(){
   cx.save();
   try{
     G={...live,...frame,replayView:true,paused:true,buttons:[]};
-    drawSky();drawBackdrop();drawHills();drawClouds();drawGround();drawDecals();drawGroundLight();drawWrecks();drawBases();
+    drawSky();drawBackdrop();drawHills();drawClouds();drawBirds();drawRescueSignals();drawGround();drawDecals();drawGroundLight();drawWrecks();drawBases();
     for(const b of G.bunkers)drawBunker(b);drawEmplacements();drawRemnants();
     for(const u of G.units)drawUnit(u);for(const h of G.helis)if(!h.dead)drawHeli(h);drawProjectiles();drawParts();drawWeather();drawNight();
   }finally{G=live;cx.restore();}
@@ -288,21 +393,11 @@ function experienceButton(id,label,x,y,w,action,active=false,opts={}){
   const h=opts.h||28,disabled=!!opts.disabled,hover=!disabled&&mouse.x>=x&&mouse.x<=x+w&&mouse.y>=y&&mouse.y<=y+h;
   G.buttons.push(disabled?{id,x,y,w,h,disabled:true}:{id,x,y,w,h,onClick:action});
   const [fill,edge,ink]=disabled?['#0e111a','#222a3a','#5a6478']:
-    opts.primary?[hover?'#225533':'#143520',hover?'#77ff88':'#44bb55',hover?'#ffffff':'#8dff8d']:
+    opts.primary?[hover?'#ffdc91':'#ffba55','#ffda91','#14252b']:
     opts.danger?[hover?'#442222':'#2a1616',hover?'#ff7766':'#aa4444','#ff8877']:
-    active?['#1d3b5e','#4db2ff','#ffffff']:[hover?'#1a2a46':'#101726',hover?'#70b0ff':'#2e4162',hover?'#ffffff':'#cdd6ea'];
+    active?['#265952','#83d3bb','#ffffff']:[hover?'#254549':'#142b32',hover?'#8fc7ba':'#375158',hover?'#ffffff':'#e2efea'];
   cx.save();cx.fillStyle=fill;cx.strokeStyle=edge;cx.lineWidth=hover||active?1.8:1.2;
   cx.beginPath();cx.roundRect(x,y,w,h,4);cx.fill();cx.stroke();
-  cx.fillStyle=ink;cx.font=(opts.primary?'bold ':'')+(opts.size||11)+'px '+FONT;cx.textAlign='center';cx.textBaseline='middle';
+  cx.fillStyle=ink;cx.font=(opts.primary?'bold ':'')+(opts.size||14)+'px system-ui,sans-serif';cx.textAlign='center';cx.textBaseline='middle';
   cx.fillText(label,x+w/2,y+h/2+1);cx.restore();
-}
-function drawExperienceUI(){
-  if(TOUCH.active)return;cx.save();
-  if(G.state==='play'&&!G.paused){
-    cx.font='11px '+FONT;cx.fillStyle='#d0d9c6';cx.textAlign='center';cx.fillText(missionText(),644,27);
-    if(!G.tutorial||G.tutorial.advanced)for(const [i,mode] of ['advance','hold','rally'].entries())experienceButton('order_'+mode,['Advance [Z]','Hold [X]','Rally here [V]'][i],424+i*146,39,138,()=>setOrder(mode),activeOrder().mode===mode);
-  }else if(!G.paused&&(G.state==='win'||G.state==='over')){
-    cx.font='11px '+FONT;cx.fillStyle='#c5d2bf';cx.textAlign='center';cx.fillText(debriefDetails(),W/2,460);
-    if(G.replayFrames.length>1)experienceButton('replay','Watch final moments [R]',490,478,300,startReplay);
-  }cx.restore();
 }

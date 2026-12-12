@@ -2,7 +2,7 @@ const {readFileSync}=require('node:fs');
 const vm=require('node:vm');
 const assert=require('node:assert/strict');
 const {test}=require('node:test');
-const source=readFileSync('index.html','utf8').match(/<script>([\s\S]*?)<\/script>/)[1]+'\n'+readFileSync('experience.js','utf8')+'\n'+readFileSync('operations.js','utf8');
+const source=readFileSync('index.html','utf8').match(/<script>([\s\S]*?)<\/script>/)[1]+'\n'+readFileSync('experience.js','utf8')+'\n'+['operations.js','landscape.js','flight-deck.js'].map(file=>readFileSync(file,'utf8')).join('\n');
 function mobile(){
  const nodes=new Map(),events=new Map(),docEvents=new Map();
  const noop=()=>{},gradient={addColorStop:noop};
@@ -153,10 +153,10 @@ test('mobile pause can quit to the menu, which offers quick battle and combat sc
  emit('m-combat','click');assert.equal(G.tutorial.combat,true);TOUCH.render();assert.ok(node('m-training').textContent.includes('COMMAND'));
  newGame();PROGRESS.lastMode='campaign';TOUCH.render();assert.equal(node('m-quick').hidden,false);emit('m-quick','click');assert.equal(G.state,'play');assert.equal(G.tutorial,null);
 `));
-test('a first-time mobile player is pointed at training, and missile warnings use the shared check',()=>mobile()(`
- PROGRESS.lastMode=null;PROGRESS.lessons=0;TOUCH.render();assert.equal(node('m-primary').textContent,'Start training');
- emit('m-primary','click');assert.ok(G.tutorial);assert.ok(!G.tutorial.advanced);
- newGame();emit('m-quick','click');const p=G.helis[0];G.missiles.push(mkMissile(p.x+600,p.y,p,-1));TOUCH.render();assert.ok(node('m-notice').textContent.includes('MISSILE'));
+test('a first-time mobile player is pointed at rescue, and missile warnings use the shared check',()=>mobile()(`
+ PROGRESS.lastMode=null;PROGRESS.lessons=0;TOUCH.render();assert.equal(node('m-primary').textContent,'First Light');
+ emit('m-primary','click');assert.ok(G.firstLight);TOUCH.render();assert.ok(node('m-weapons').hidden);
+ newGame();emit('m-quick','click');const p=G.helis[0];p.hp=14;G.missiles.push(mkMissile(p.x+600,p.y,p,-1));TOUCH.render();assert.ok(node('m-notice').textContent.includes('MISSILE'));
 `));
 test('routine HUD updates are throttled while explicit renders and state changes flush',()=>mobile()(`
  let now=0;performance.now=()=>now;G.state='play';G.paused=false;TOUCH.render();
